@@ -43,6 +43,11 @@ jobs:
         with:
           name: xcodebuild-log
           path: ${{ runner.temp }}/xcb.log
+      - name: Verify native libraries in bundle
+        working-directory: contrib/ios
+        run: |
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -type d -path '*Release-iphoneos/Electrum.app' | head -1)
+          bash scripts/verify_bundle.sh "$APP"
       - name: Package unsigned IPA (for AltStore/Sideloadly/SideStore re-signing)
         working-directory: contrib/ios
         run: |

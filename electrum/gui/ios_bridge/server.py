@@ -11,7 +11,6 @@ import json
 import os
 import secrets
 import socket
-import sys
 from typing import Optional
 
 RPC_INFO_FILENAME = 'rpc_info.json'
@@ -55,21 +54,7 @@ def _make_inspect_wallet(wallets_dir: str):
     return ios_inspect_wallet
 
 
-def _preload_electrum_ecc() -> None:
-    """electrum_ecc only looks for libsecp256k1.<abi>.dylib when sys.platform == 'darwin',
-    but CPython on iOS reports 'ios', so it would search for libsecp256k1.so.* instead and
-    raise ImportError. Present ourselves as 'darwin' just while it is imported."""
-    real = sys.platform
-    if real == 'ios':
-        sys.platform = 'darwin'
-    try:
-        import electrum_ecc  # noqa: F401
-    finally:
-        sys.platform = real
-
-
 def main(data_dir: str, testnet: bool = False, server: Optional[str] = None) -> None:
-    _preload_electrum_ecc()
     from electrum import constants, util
     if testnet:
         constants.BitcoinTestnet.set_as_network()

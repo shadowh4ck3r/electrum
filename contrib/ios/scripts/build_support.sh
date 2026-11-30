@@ -40,4 +40,10 @@ python3 -m pip install --target build/app_packages --no-deps --upgrade \
     echo "!! Could not install electrum_ecc / electrum_aionostr." >&2
     exit 1
   }
+
+# 3) electrum_ecc's sdist build compiles a libsecp256k1 for the *runner* (macOS x86_64) and
+#    ships it inside the package. That binary can never load on an iPhone: remove it. The real
+#    iOS library comes from build_libsecp256k1.sh and is embedded as a framework.
+find build/app_packages/electrum_ecc -name 'libsecp256k1*' -print -delete
+python3 scripts/patch_electrum_ecc.py build/app_packages
 echo "support + packages ready"
