@@ -23,7 +23,8 @@ targets:
         CODE_SIGN_STYLE: Automatic
     dependencies:
       - framework: build/support/Python.xcframework
-        embed: false
+        embed: true
+        codeSign: true
         link: true
     # Copy stdlib + app code + dependencies into the bundle and turn every
     # binary extension into a signed .framework (App Store requirement).
