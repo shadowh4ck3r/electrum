@@ -27,7 +27,7 @@ final class RPCClient: @unchecked Sendable {
         while Date() < deadline {
             if let data = try? Data(contentsOf: infoURL),
                let i = try? JSONDecoder().decode(Info.self, from: data) {
-                lock.lock(); info = i; lock.unlock()
+                lock.withLock { info = i }
                 if (try? await call("ping")) as? Bool == true { return }
             }
             try await Task.sleep(nanoseconds: 300_000_000)
@@ -37,11 +37,11 @@ final class RPCClient: @unchecked Sendable {
 
     @discardableResult
     func call(_ method: String, _ params: [String: Any] = [:]) async throws -> Any {
-        lock.lock()
-        guard let info else { lock.unlock(); throw RPCError(message: "Core not ready") }
-        counter += 1
-        let id = counter
-        lock.unlock()
+        let (info, id): (Info, Int) = try lock.withLock {
+            guard let info = self.info else { throw RPCError(message: "Core not ready") }
+            counter += 1
+            return (info, counter)
+        }
 
         var req = URLRequest(url: URL(string: "http://127.0.0.1:\(info.port)/")!)
         req.httpMethod = "POST"
