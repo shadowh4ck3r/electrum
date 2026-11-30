@@ -26,7 +26,7 @@ MODULES = [
     ('aiohttp', True), ('aiorpcx', True), ('python_socks', True), ('aiohttp_socks', True),
     ('certifi', True), ('idna', True), ('dns.resolver', True), ('jsonpatch', True),
     ('jsonpointer', True), ('qrcode', False), ('packaging', False),
-    ('electrum_ecc', True), ('electrum_aionostr', True),
+    ('electrum_ecc', True), ('electrum_aionostr', True), ('electrum_aionostr.crypto_aes', True),
 ]
 
 
@@ -50,9 +50,18 @@ def _try_import(name):
         return _why(e)
 
 
+def _versiontuple(v):  # identical to electrum.util.versiontuple / electrum_aionostr.crypto_aes
+    return tuple(map(int, (v.split("."))))
+
+
 def _check_cryptography():
     """Same imports as electrum/crypto.py, then actually use them."""
     import cryptography  # noqa
+    try:
+        _versiontuple(cryptography.__version__)
+    except Exception as e:
+        raise RuntimeError(f"cryptography.__version__={cryptography.__version__!r} breaks Electrum's "
+                           f"versiontuple(): {e}")
     from cryptography import exceptions  # noqa
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.backends import default_backend
@@ -66,6 +75,7 @@ def _check_cryptography():
 
 def _check_cryptodome():
     import Cryptodome
+    _versiontuple(Cryptodome.__version__)
     from Cryptodome.Cipher import AES, ChaCha20_Poly1305
     c = ChaCha20_Poly1305.new(key=bytes(32), nonce=bytes(12))
     c.encrypt_and_digest(b"x")

@@ -54,6 +54,7 @@ python3 -m pip install --target build/app_packages --no-deps --upgrade \
 #    iOS library comes from build_libsecp256k1.sh and is embedded as a framework.
 find build/app_packages/electrum_ecc -name 'libsecp256k1*' -print -delete
 python3 scripts/patch_electrum_ecc.py build/app_packages
+python3 scripts/patch_cryptography_version.py build/app_packages
 
 # 4) Fail now (minutes before Xcode) if any package binary is not iOS arm64, a requirement is
 #    unmet, or the import tree of the headless core references something that is not installed.

@@ -417,6 +417,25 @@ def audit_crypto(pkgs, app=None):
             err("Cryptodome is installed but has no native-extension stubs (.fwork)")
 
 
+def audit_backend_versions(pkgs):
+    """Electrum (electrum/crypto.py and electrum_aionostr/crypto_aes.py) accepts a crypto backend only
+    if tuple(map(int, __version__.split('.'))) works, inside `except Exception: pass`. A version like
+    '47.0.0.dev1' therefore silently makes Electrum think the backend is not installed."""
+    checks = [('cryptography', os.path.join(pkgs, 'cryptography', '__about__.py')),
+              ('Cryptodome', os.path.join(pkgs, 'Cryptodome', '__init__.py'))]
+    for name, path in checks:
+        if not os.path.isfile(path):
+            continue
+        m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', open(path, errors='replace').read(), re.M)
+        if not m:
+            continue
+        try:
+            tuple(map(int, m.group(1).split('.')))
+        except ValueError:
+            err(f"{name}.__version__ = {m.group(1)!r}: Electrum's versiontuple() raises on it, so Electrum "
+                f"would silently treat {name} as not installed (see scripts/patch_cryptography_version.py)")
+
+
 def audit_ecc_patch(pkgs):
     p = os.path.join(pkgs, 'electrum_ecc', 'ecc_fast.py')
     if not os.path.isfile(p) or 'iOS patch' not in open(p).read():
@@ -454,6 +473,7 @@ def main():
     audit_requirements(pkgs)
     audit_import_tree(src, pkgs, ROOTS)
     audit_crypto(pkgs, app)
+    audit_backend_versions(pkgs)
     audit_ecc_patch(pkgs)
     audit_ios_bridge(src)
 
