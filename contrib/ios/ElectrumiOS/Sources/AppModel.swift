@@ -28,9 +28,12 @@ final class AppModel: ObservableObject {
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        dataDir = base.appendingPathComponent("electrum", isDirectory: true)
-        try? FileManager.default.createDirectory(at: walletsDir, withIntermediateDirectories: true)
-        rpc = RPCClient(dataDir: dataDir)
+        let dir = base.appendingPathComponent("electrum", isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: dir.appendingPathComponent("wallets", isDirectory: true),
+            withIntermediateDirectories: true)
+        dataDir = dir
+        rpc = RPCClient(dataDir: dir)
     }
 
     // MARK: lifecycle
