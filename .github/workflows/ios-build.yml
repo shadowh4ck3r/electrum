@@ -26,9 +26,21 @@ jobs:
       - name: Build (unsigned, device SDK)
         working-directory: contrib/ios
         run: |
+          set -o pipefail
           xcodebuild -project Electrum.xcodeproj -scheme Electrum -sdk iphoneos \
             -configuration Release -destination 'generic/platform=iOS' \
-            CODE_SIGNING_ALLOWED=NO build
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/xcb.log"
+      - name: Show real build errors
+        if: failure()
+        run: |
+          grep -nE "error:|codesign|rsync:|No such file|not found|Traceback" "$RUNNER_TEMP/xcb.log" \
+            | grep -v "note:" | head -25 | while IFS= read -r l; do echo "::error::${l:0:400}"; done || true
+      - name: Upload full build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcb.log
       - name: Package unsigned IPA (for AltStore/Sideloadly/SideStore re-signing)
         working-directory: contrib/ios
         run: |
