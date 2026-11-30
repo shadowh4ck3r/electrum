@@ -16,7 +16,9 @@ jobs:
         run: brew install xcodegen autoconf automake libtool
       - name: Python support + packages
         working-directory: contrib/ios
-        run: bash scripts/build_support.sh
+        run: |
+          bash scripts/build_support.sh
+          find build/support -maxdepth 3 | head -60
       - name: libsecp256k1 (iOS)
         working-directory: contrib/ios
         run: bash scripts/build_libsecp256k1.sh
