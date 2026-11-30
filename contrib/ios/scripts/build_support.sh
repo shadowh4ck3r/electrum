@@ -22,15 +22,22 @@ cp -R "$REPO_ROOT/electrum" build/app/electrum
 rm -rf build/app/electrum/gui/qt build/app/electrum/gui/qml build/app/electrum/gui/text.py build/app/electrum/gui/stdio.py
 find build/app -name '__pycache__' -prune -exec rm -rf {} +
 
-# 2) Third-party deps for the iOS device platform. Binary wheels come from
-#    BeeWare's index (cryptography, aiohttp, multidict, yarl, frozenlist, ...).
+# 2) Third-party deps for the iOS device platform.
+#    Phase A: packages that need iOS binary wheels (BeeWare index).
+#    Phase B: pure-python packages that only ship as sdist: electrum_ecc, electrum_aionostr.
 python3 -m pip install --upgrade pip
+grep -viE '^(electrum_ecc|electrum_aionostr)' "$REPO_ROOT/contrib/requirements/requirements.txt" > build/req-ios.txt
 python3 -m pip install --target build/app_packages \
   --platform "$PLATFORM" --implementation cp --python-version "${PY_VER}" --only-binary=:all: \
   --extra-index-url "$BEEWARE_INDEX" \
-  -r "$REPO_ROOT/contrib/requirements/requirements.txt" \
+  -r build/req-ios.txt \
   "cryptography>=2.6" certifi || {
     echo "!! A dependency has no iOS wheel. See contrib/ios/README.md, 'Native dependencies'." >&2
+    exit 1
+  }
+python3 -m pip install --target build/app_packages --no-deps --upgrade \
+  "electrum_ecc>=0.0.4,<0.1" "electrum_aionostr>=0.1.0,<0.2" || {
+    echo "!! Could not install electrum_ecc / electrum_aionostr." >&2
     exit 1
   }
 echo "support + packages ready"
