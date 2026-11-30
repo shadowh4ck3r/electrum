@@ -1,0 +1,32 @@
+# Electrum for iOS (native SwiftUI + embedded Python core)
+
+Architecture: SwiftUI app -> embedded CPython (BeeWare Python-Apple-support) ->
+unmodified Electrum daemon (`electrum/gui/ios_bridge/server.py`) -> loopback
+JSON-RPC (127.0.0.1, random port + random password per launch).
+
+Wallet files: "Open wallet file…" uses the iOS document picker, copies the file
+into the app sandbox (`Application Support/electrum/wallets`), asks the core
+whether it is encrypted, then calls `load_wallet`. Same file format as desktop/Android.
+
+## Status: scaffold, NOT yet built or run
+Written without Xcode access. Expect to fix compile/link errors on the first CI run.
+
+Implemented: open/import wallet file (+password), create, restore, balance,
+history, receive (QR), addresses, send (sign + broadcast), show seed, close wallet.
+Not yet: Lightning UI, multisig/cosigner flows, hardware wallets, QR scanning,
+fiat rates, labels/contacts, coin control, RBF/CPFP, server selection, plugins,
+biometric unlock (Keychain), localisation.
+
+## Known risks (check these first when CI fails)
+1. Native deps: `electrum_ecc` needs libsecp256k1 for iOS (`build_libsecp256k1.sh`)
+   and must find the dylib packaged as a framework; `cryptography`/`aiohttp` need
+   BeeWare iOS wheels. Check how `electrum_ecc` locates the library.
+2. `SUPPORT_TAG` and the `utils.sh`/`install_python` helper name depend on the
+   Python-Apple-support release; verify against its README.
+3. Python version dir (`python3.13`) in `AppModel.start()` must match PY_VER.
+4. Export compliance: Electrum uses cryptography; set the right answers in App Store Connect.
+5. Background execution: iOS suspends the app, so the network connection drops and resyncs on resume.
+
+## Local build
+    cd contrib/ios && bash scripts/build_support.sh && bash scripts/build_libsecp256k1.sh
+    xcodegen generate && open Electrum.xcodeproj

@@ -50,3 +50,6 @@ electrum/*.so.*
 electrum/*.dll
 electrum/*.dylib
 contrib/osx/*.dylib
+
+contrib/ios/build/
+contrib/ios/Electrum.xcodeproj/

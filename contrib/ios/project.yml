@@ -1,0 +1,36 @@
+# XcodeGen spec: `xcodegen generate` in contrib/ios produces Electrum.xcodeproj
+# (kept out of git so the branch stays patch-friendly and merge-friendly).
+name: Electrum
+options:
+  bundleIdPrefix: org.electrum
+  deploymentTarget: { iOS: "16.0" }
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ENABLE_BITCODE: NO
+targets:
+  Electrum:
+    type: application
+    platform: iOS
+    sources:
+      - path: ElectrumiOS/Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.electrum.ios
+        INFOPLIST_FILE: ElectrumiOS/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: ElectrumiOS/Sources/Electrum-Bridging-Header.h
+        CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - framework: build/support/Python.xcframework
+        embed: false
+        link: true
+    # Copy stdlib + app code + dependencies into the bundle and turn every
+    # binary extension into a signed .framework (App Store requirement).
+    preBuildScripts:
+      - name: Install Python
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          cd "$PROJECT_DIR"
+          bash scripts/install_python_into_bundle.sh

@@ -1,0 +1,29 @@
+name: iOS build
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tooling
+        run: brew install xcodegen autoconf automake libtool
+      - name: Python support + packages
+        working-directory: contrib/ios
+        run: bash scripts/build_support.sh
+      - name: libsecp256k1 (iOS)
+        working-directory: contrib/ios
+        run: bash scripts/build_libsecp256k1.sh
+      - name: Generate Xcode project
+        working-directory: contrib/ios
+        run: xcodegen generate
+      - name: Build (unsigned, device SDK)
+        working-directory: contrib/ios
+        run: |
+          xcodebuild -project Electrum.xcodeproj -scheme Electrum -sdk iphoneos \
+            -configuration Release -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO build
+      # Signing/TestFlight: add your certificate + provisioning profile as
+      # secrets and switch to `xcodebuild archive` + `-exportArchive`.
