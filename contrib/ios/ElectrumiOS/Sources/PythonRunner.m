@@ -34,16 +34,31 @@
     PyConfig_Clear(&config);
     if (PyStatus_Exception(status)) { return 13; }
 
+    // Run through a tiny bootstrap so any Python traceback is written to
+    // <dataDir>/startup_error.log, which the Swift UI shows if the core fails to start.
+    static const char *bootstrap =
+        "import sys, traceback\n"
+        "def _ios_run(data_dir):\n"
+        "    try:\n"
+        "        import electrum.gui.ios_bridge.server as s\n"
+        "        s.main(data_dir)\n"
+        "    except BaseException:\n"
+        "        with open(data_dir + '/startup_error.log', 'w') as f:\n"
+        "            f.write('Python ' + sys.version + '\\n')\n"
+        "            traceback.print_exc(file=f)\n"
+        "        raise\n";
     int rc = 0;
-    PyObject *mod = PyImport_ImportModule("electrum.gui.ios_bridge.server");
-    if (mod == NULL) {
+    PyObject *globals = PyModule_GetDict(PyImport_AddModule("__main__"));
+    PyObject *def = PyRun_String(bootstrap, Py_file_input, globals, globals);
+    if (def == NULL) {
         PyErr_Print();
         rc = 14;
     } else {
-        PyObject *res = PyObject_CallMethod(mod, "main", "s", dataDir.UTF8String);
+        Py_DECREF(def);
+        PyObject *fn = PyDict_GetItemString(globals, "_ios_run");  // borrowed
+        PyObject *res = fn ? PyObject_CallFunction(fn, "s", dataDir.UTF8String) : NULL;
         if (res == NULL) { PyErr_Print(); rc = 15; }
         Py_XDECREF(res);
-        Py_DECREF(mod);
     }
     Py_Finalize();
     return rc;

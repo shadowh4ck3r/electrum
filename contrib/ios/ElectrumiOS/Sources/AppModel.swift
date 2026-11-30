@@ -39,18 +39,33 @@ final class AppModel: ObservableObject {
     // MARK: lifecycle
     func start() {
         try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("rpc_info.json"))
+        try? FileManager.default.removeItem(at: startupLogURL)
         let dataPath = dataDir.path
         let bundle = Bundle.main.bundlePath
         let home = bundle + "/python"
         let paths = [home + "/lib/python3.13", home + "/lib/python3.13/lib-dynload", bundle + "/app", bundle + "/app_packages"]
-        Thread.detachNewThread {
+        Thread.detachNewThread { [weak self] in
             let rc = PythonRunner.runDaemon(withDataDir: dataPath, pythonHome: home, modulePaths: paths)
             NSLog("Electrum core exited with code \(rc)")
+            if rc != 0 {
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.phase = .failed(self.failureText("Electrum core exited with code \(rc)."))
+                }
+            }
         }
         Task {
             do { try await rpc.waitUntilReady(); phase = .ready }
-            catch { phase = .failed(error.localizedDescription) }
+            catch { phase = .failed(failureText(error.localizedDescription)) }
         }
+    }
+
+    private var startupLogURL: URL { dataDir.appendingPathComponent("startup_error.log") }
+
+    /// Appends the Python traceback (if the core wrote one) so failures are visible on screen.
+    private func failureText(_ base: String) -> String {
+        guard let log = try? String(contentsOf: startupLogURL, encoding: .utf8), !log.isEmpty else { return base }
+        return base + "\n\n" + String(log.suffix(1800))
     }
 
     // MARK: wallet files
