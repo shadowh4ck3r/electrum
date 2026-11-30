@@ -65,7 +65,7 @@ final class AppModel: ObservableObject {
     /// Appends the Python traceback (if the core wrote one) so failures are visible on screen.
     private func failureText(_ base: String) -> String {
         guard let log = try? String(contentsOf: startupLogURL, encoding: .utf8), !log.isEmpty else { return base }
-        return base + "\n\n" + String(log.suffix(1800))
+        return base + "\n\n" + String(log.suffix(4000))
     }
 
     // MARK: wallet files

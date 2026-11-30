@@ -21,7 +21,12 @@ struct RootView: View {
         case .starting:
             VStack(spacing: 16) { ProgressView(); Text("Starting Electrum…") }
         case .failed(let msg):
-            VStack(spacing: 8) { Text("Could not start").font(.headline); Text(msg).font(.footnote) }.padding()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Could not start").font(.headline)
+                    Text(msg).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                }.padding()
+            }
         case .ready:
             if model.walletPath == nil { WelcomeView() } else { WalletView() }
         }

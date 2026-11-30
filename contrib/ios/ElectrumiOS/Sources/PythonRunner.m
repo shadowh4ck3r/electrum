@@ -37,11 +37,20 @@
     // Run through a tiny bootstrap so any Python traceback is written to
     // <dataDir>/startup_error.log, which the Swift UI shows if the core fails to start.
     static const char *bootstrap =
-        "import sys, traceback\n"
+        "import sys, os, traceback\n"
         "def _ios_run(data_dir):\n"
         "    try:\n"
-        "        import electrum.gui.ios_bridge.server as s\n"
-        "        s.main(data_dir)\n"
+        "        import importlib.util\n"
+        "        for p in sys.path:\n"
+        "            f = os.path.join(p, 'electrum', 'gui', 'ios_bridge', 'bootstrap.py')\n"
+        "            if os.path.isfile(f):\n"
+        "                spec = importlib.util.spec_from_file_location('ios_bootstrap', f)\n"
+        "                m = importlib.util.module_from_spec(spec)\n"
+        "                sys.modules['ios_bootstrap'] = m\n"
+        "                spec.loader.exec_module(m)\n"
+        "                m.run(data_dir)\n"
+        "                return\n"
+        "        raise RuntimeError('electrum/gui/ios_bridge/bootstrap.py is missing from the app bundle')\n"
         "    except BaseException:\n"
         "        with open(data_dir + '/startup_error.log', 'w') as f:\n"
         "            f.write('Python ' + sys.version + '\\n')\n"

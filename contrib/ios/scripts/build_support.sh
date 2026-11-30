@@ -41,9 +41,21 @@ python3 -m pip install --target build/app_packages --no-deps --upgrade \
     exit 1
   }
 
+# 2b) Optional second crypto backend. Electrum needs pycryptodomex OR cryptography; cryptography
+#     (Rust) is installed above. If BeeWare publishes an iOS wheel for pycryptodomex (plain C), take it
+#     as a fallback; otherwise carry on with cryptography only.
+python3 -m pip install --target build/app_packages --no-deps --upgrade \
+  --platform "$PLATFORM" --implementation cp --python-version "${PY_VER}" --only-binary=:all: \
+  --extra-index-url "$BEEWARE_INDEX" "pycryptodomex>=3.7" \
+  || echo "note: no iOS wheel for pycryptodomex; using cryptography only"
+
 # 3) electrum_ecc's sdist build compiles a libsecp256k1 for the *runner* (macOS x86_64) and
 #    ships it inside the package. That binary can never load on an iPhone: remove it. The real
 #    iOS library comes from build_libsecp256k1.sh and is embedded as a framework.
 find build/app_packages/electrum_ecc -name 'libsecp256k1*' -print -delete
 python3 scripts/patch_electrum_ecc.py build/app_packages
+
+# 4) Fail now (minutes before Xcode) if any package binary is not iOS arm64, a requirement is
+#    unmet, or the import tree of the headless core references something that is not installed.
+python3 scripts/audit_bundle.py --packages build/app_packages --src build/app
 echo "support + packages ready"

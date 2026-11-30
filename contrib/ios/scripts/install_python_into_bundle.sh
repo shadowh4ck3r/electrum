@@ -83,7 +83,7 @@ install_dylib() {
   mkdir -p "$APP/$fw"
   mv "$so" "$APP/$fw/$mod"
   echo "$fw/$mod" > "${so%.so}.fwork"           # stub the interpreter follows
-  echo "${rel%.so}.so" > "$APP/$fw/$mod.origin" # back reference
+  echo "${rel%.so}.fwork" > "$APP/$fw/$mod.origin" # back reference: the .fwork stub (what CPython expects)
   cat > "$APP/$fw/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
