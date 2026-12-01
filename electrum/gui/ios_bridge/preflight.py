@@ -122,50 +122,120 @@ def _check_tls():
     return f"tls ok ({n} CAs, default context {m})"
 
 
+def _asyncio_diag():
+    import asyncio
+    accel = "C _asyncio" if sys.modules.get("_asyncio") is not None else "pure-python"
+    return (f"Task={asyncio.Task.__module__}, current_task={getattr(asyncio.current_task, '__module__', '?')}, "
+            f"accelerator={accel}")
+
+
 def _check_event_loop():
-    """Electrum runs its asyncio loop in a worker thread (util.create_and_start_event_loop); make
-    sure a selector loop works there and that uvloop is not in play."""
+    """Electrum runs its asyncio loop in a worker thread (util.create_and_start_event_loop) and all
+    its work runs as Tasks (run_coroutine_threadsafe). Do the same here: asyncio.run() in a worker
+    thread, so every step below executes inside a real Task, and report *which* step fails."""
     import asyncio
     import socket
     import threading
     if "uvloop" in sys.modules:
         raise RuntimeError("uvloop is loaded; it is not supported on iOS")
-    out = {}
+    out, stage = {}, ["start"]
 
     async def probe():
-        a, b = socket.socketpair()
-        r, w = await asyncio.open_connection(sock=a)
-        b.sendall(b"x")
-        out["data"] = await asyncio.wait_for(r.readexactly(1), 5)
-        w.close()
-        b.close()
+        stage[0] = "current_task"
+        if asyncio.current_task() is None:
+            raise RuntimeError("asyncio.current_task() is None inside a running Task")
+        stage[0] = "sleep"
         await asyncio.sleep(0)
+        stage[0] = "socket I/O"
+        a, b = socket.socketpair()
+        try:
+            r, w = await asyncio.open_connection(sock=a)
+            b.sendall(b"x")
+            if await r.readexactly(1) != b"x":
+                raise RuntimeError("socket round-trip returned wrong data")
+            w.close()
+        finally:
+            b.close()
+        stage[0] = "executor"
         await asyncio.get_running_loop().run_in_executor(None, lambda: None)
+        stage[0] = "asyncio.timeout (no expiry)"
+        async with asyncio.timeout(5):
+            await asyncio.sleep(0)
+        stage[0] = "asyncio.timeout (expiry)"
+        try:
+            async with asyncio.timeout(0.05):
+                await asyncio.sleep(5)
+        except TimeoutError:
+            pass
+        else:
+            raise RuntimeError("asyncio.timeout did not expire")
+        stage[0] = "wait_for"
+        await asyncio.wait_for(asyncio.sleep(0), 5)
 
     def work():
-        loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(probe())
+            asyncio.run(probe())
         except BaseException as e:  # noqa
             out["err"] = e
-        finally:
-            loop.close()
 
     t = threading.Thread(target=work)
     t.start()
-    t.join(15)
+    t.join(20)
     if t.is_alive():
-        raise RuntimeError("asyncio probe hung in worker thread")
+        raise RuntimeError(f"asyncio probe hung in worker thread during '{stage[0]}'")
     if "err" in out:
-        raise out["err"]
-    return "asyncio worker-thread loop ok"
+        e = out["err"]
+        raise RuntimeError(f"{type(e).__name__}: {e} (during '{stage[0]}'; {_asyncio_diag()})") from e
+    return f"asyncio worker-thread loop ok ({_asyncio_diag()})"
+
+
+ASYNCIO_NOTE = None
+
+
+def ensure_asyncio():
+    """Call BEFORE anything else imports asyncio (aiohttp, electrum, ...). If the probe fails with the
+    C accelerator (`_asyncio`), retry on asyncio's pure-Python Task/Future, which is fully supported,
+    and keep that choice for the whole process. Sets ASYNCIO_NOTE for the report."""
+    global ASYNCIO_NOTE
+    try:
+        _check_event_loop()
+        return
+    except BaseException as e:  # noqa
+        first = _why(e)
+    if sys.modules.get("_asyncio", 0) is None or any(m in sys.modules for m in ("aiohttp", "aiorpcx", "electrum")):
+        return  # too late to switch (or already switched): run() will report the failure
+
+    def is_asyncio(n):
+        return n == "asyncio" or n.startswith("asyncio.")
+
+    saved = sys.modules.get("_asyncio")
+    stale = {n: m for n, m in sys.modules.items() if is_asyncio(n)}
+    for n in stale:
+        del sys.modules[n]
+    sys.modules["_asyncio"] = None  # makes `import _asyncio` fail -> asyncio uses its Python classes
+    try:
+        _check_event_loop()
+    except BaseException:  # noqa  # did not help: restore the original state so the report is accurate
+        for n in [n for n in sys.modules if is_asyncio(n)]:
+            del sys.modules[n]
+        sys.modules.update(stale)
+        if saved is not None:
+            sys.modules["_asyncio"] = saved
+        else:
+            sys.modules.pop("_asyncio", None)
+        return
+    ASYNCIO_NOTE = f"note: C _asyncio failed ({first}); running on pure-Python asyncio"
 
 
 def run():
     """-> (ok: bool, report: str)"""
     lines, ok = [], True
     lines.append(f"python {sys.version.split()[0]} platform={sys.platform}")
+    if ASYNCIO_NOTE:
+        lines.append(ASYNCIO_NOTE)
     for name, critical in MODULES:
+        if name == "_asyncio" and sys.modules.get("_asyncio", 0) is None:
+            continue  # blocked on purpose by ensure_asyncio()
         why = _try_import(name)
         if why is None:
             continue
@@ -173,17 +243,21 @@ def run():
         lines.append(f"{tag} import {name}: {why}")
         if critical:
             ok = False
-    backends = []
+    backends, unavailable = [], []
     for label, fn in (("cryptography", _check_cryptography), ("pycryptodomex", _check_cryptodome)):
         try:
             backends.append(fn())
         except BaseException as e:  # noqa
             tb = traceback.extract_tb(e.__traceback__)
             where = f" @ {tb[-1].filename.split('/')[-1]}:{tb[-1].lineno}" if tb else ""
-            lines.append(f"FAIL {label}: {_why(e)}{where}")
+            unavailable.append((label, f"{_why(e)}{where}"))
     if backends:
         lines.append("crypto backend OK: " + "; ".join(backends))
+        for label, why in unavailable:  # Electrum needs only ONE backend
+            lines.append(f"note: {label} not used ({why})")
     else:
+        for label, why in unavailable:
+            lines.append(f"FAIL {label}: {why}")
         lines.append("FAIL no working crypto backend (need cryptography or pycryptodomex)")
         ok = False
     try:

@@ -65,6 +65,7 @@ def run(data_dir: str) -> None:
     spec = importlib.util.spec_from_file_location("ios_preflight", os.path.join(here, "preflight.py"))
     pf = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pf)
+    pf.ensure_asyncio()  # must run before aiohttp/electrum import asyncio
     ok, report = pf.run()
     try:
         with open(os.path.join(data_dir, "preflight.log"), "w") as f:
