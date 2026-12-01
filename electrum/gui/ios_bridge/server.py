@@ -85,6 +85,9 @@ def main(data_dir: str, testnet: bool = False, server: Optional[str] = None) -> 
     loop, stop_loop, loop_thread = util.create_and_start_event_loop()
     d = daemon.Daemon(config, listen_jsonrpc=True, only_minimal_jsonrpc=False)
     d.commands_server.register_method('ios_inspect_wallet', _make_inspect_wallet(wallets_dir))
+    # all other ios_* RPCs (status, history, tx details, RBF/CPFP, coins, network, console, ...)
+    from . import methods
+    methods.register_all(d.commands_server, methods.IOSBridge(d, loop, wallets_dir))
 
     _write_private_json(os.path.join(data_dir, RPC_INFO_FILENAME),
                         {'port': port, 'user': user, 'password': password})

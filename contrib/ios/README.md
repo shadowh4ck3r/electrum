@@ -8,14 +8,14 @@ Wallet files: "Open wallet file…" uses the iOS document picker, copies the fil
 into the app sandbox (`Application Support/electrum/wallets`), asks the core
 whether it is encrypted, then calls `load_wallet`. Same file format as desktop/Android.
 
-## Status: scaffold, NOT yet built or run
-Written without Xcode access. Expect to fix compile/link errors on the first CI run.
+## Status
+Builds and syncs on CI-built devices (see the root README for the feature list of the Toolsbrain edition).
 
-Implemented: open/import wallet file (+password), create, restore, balance,
-history, receive (QR), addresses, send (sign + broadcast), show seed, close wallet.
-Not yet: Lightning UI, multisig/cosigner flows, hardware wallets, QR scanning,
-fiat rates, labels/contacts, coin control, RBF/CPFP, server selection, plugins,
-biometric unlock (Keychain), localisation.
+Implemented: wallet files (+password, extension-less desktop files), create / restore / watch-only,
+history + transaction details, send (QR scan, fee presets, RBF, coin control), receive requests,
+RBF bump / CPFP / cancel, coins, addresses, labels, network + Orbot proxy, preferences, Lightning view,
+message sign/verify/encrypt/decrypt, PSBT / raw tx tools, console, app lock, privacy mode, notifications.
+Not yet: multisig co-signer flows, hardware wallets, plugins, localisation.
 
 ## Known risks (check these first when CI fails)
 1. Native deps: `electrum_ecc` needs libsecp256k1 for iOS (`build_libsecp256k1.sh`)

@@ -1,13 +1,7 @@
 import Foundation
 import SwiftUI
 
-struct HistoryItem: Identifiable {
-    let id: String          // txid
-    let amountSat: Int
-    let label: String
-    let confirmations: Int
-    let date: String
-}
+enum AppTab: Hashable { case history, send, receive, addresses, more }
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -15,16 +9,27 @@ final class AppModel: ObservableObject {
 
     @Published var phase: Phase = .starting
     @Published var walletPath: String?
-    @Published var balance: [String: String] = [:]
+    @Published var hasPassword = false
+    @Published var status = WalletStatus()
     @Published var history: [HistoryItem] = []
     @Published var receiveAddress = ""
-    @Published var addresses: [String] = []
-    @Published var syncing = false
+    @Published var feeOptions: [FeeOption] = []
     @Published var errorMessage: String?
+    /// Tap-to-hide privacy mode: masks every BTC / fiat amount as ••••••
+    @Published var privacyMode: Bool = UserDefaults.standard.bool(forKey: "privacy_mode") {
+        didSet { UserDefaults.standard.set(privacyMode, forKey: "privacy_mode") }
+    }
+
+    // cross-tab state
+    @Published var selectedTab: AppTab = .history
+    @Published var selectedCoins: Set<String> = []      // coin control: outpoints chosen for the next payment
+    @Published var pendingPayment: PaymentURI?          // set by QR scan / coin "spend selected"
 
     let dataDir: URL
     var walletsDir: URL { dataDir.appendingPathComponent("wallets", isDirectory: true) }
     let rpc: RPCClient
+
+    var unit: String { status.baseUnit }
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -79,20 +84,49 @@ final class AppModel: ObservableObject {
         return base + "\n\n" + String(log.suffix(4000))
     }
 
+    // MARK: generic bridge calls (always async => the main thread is never blocked)
+
+    /// Calls an `ios_*` method, adding the current wallet path as `path`.
+    @discardableResult
+    func call(_ method: String, _ params: [String: Any] = [:]) async throws -> Any {
+        var p = params
+        if let wp = walletPath, p["path"] == nil { p["path"] = wp }
+        return try await rpc.call(method, p)
+    }
+    func callDict(_ method: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
+        (try await call(method, params) as? [String: Any]) ?? [:]
+    }
+    func callArray(_ method: String, _ params: [String: Any] = [:]) async throws -> [[String: Any]] {
+        (try await call(method, params) as? [[String: Any]]) ?? []
+    }
+    func pw(_ s: String) -> Any { s.isEmpty ? NSNull() : s }
+
     // MARK: wallet files
     /// Copies a user-picked wallet file into the app sandbox and returns its new path.
+    /// Desktop wallet files usually have NO extension (`default_wallet`), so nothing here depends on one.
     func importWalletFile(_ url: URL) throws -> String {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        var name = url.lastPathComponent
+
+        let fm = FileManager.default
+        try fm.createDirectory(at: walletsDir, withIntermediateDirectories: true)
+        let base = url.lastPathComponent.isEmpty ? "wallet" : url.lastPathComponent
+        var name = base
         var dest = walletsDir.appendingPathComponent(name)
         var n = 1
-        while FileManager.default.fileExists(atPath: dest.path) {
-            name = "\(url.lastPathComponent)_\(n)"; n += 1
+        while fm.fileExists(atPath: dest.path) {
+            name = "\(base)_\(n)"; n += 1
             dest = walletsDir.appendingPathComponent(name)
         }
-        try FileManager.default.copyItem(at: url, to: dest)
-        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: dest.path)
+        // Coordinated read also works for files that live in iCloud Drive / other providers.
+        var coordError: NSError?
+        var copyError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
+            do { try fm.copyItem(at: readURL, to: dest) } catch { copyError = error }
+        }
+        if let e = coordError ?? copyError { throw e }
+        try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                              ofItemAtPath: dest.path)
         return dest.path
     }
 
@@ -110,8 +144,16 @@ final class AppModel: ObservableObject {
         var p: [String: Any] = ["wallet_path": path]
         if let password, !password.isEmpty { p["password"] = password }
         try await rpc.call("load_wallet", p)
+        resetWalletState()
         walletPath = path
+        selectedTab = .history
+        if let info = try? await callDict("ios_wallet_info") { hasPassword = info.bool("has_password") }
         await refresh()
+        await loadFeeOptions()
+    }
+
+    private func resetWalletState() {
+        status = WalletStatus(); history = []; receiveAddress = ""; selectedCoins = []; pendingPayment = nil
     }
 
     func createWallet(name: String, password: String) async throws -> String {
@@ -129,41 +171,55 @@ final class AppModel: ObservableObject {
 
     func closeWallet() async {
         if let walletPath { _ = try? await rpc.call("close_wallet", ["wallet_path": walletPath]) }
-        walletPath = nil; balance = [:]; history = []; addresses = []; receiveAddress = ""
+        walletPath = nil
+        resetWalletState()
     }
 
     // MARK: data
+    private var refreshing = false
+
     func refresh() async {
-        guard let wp = walletPath else { return }
-        syncing = true; defer { syncing = false }
+        guard walletPath != nil, !refreshing else { return }
+        refreshing = true; defer { refreshing = false }
         do {
-            if let b = try await rpc.call("getbalance", ["wallet_path": wp]) as? [String: Any] {
-                balance = b.mapValues { "\($0)" }
-            }
-            if let items = try await rpc.call("onchain_history", ["wallet_path": wp]) as? [[String: Any]] {
-                history = items.map {
-                    HistoryItem(id: $0["txid"] as? String ?? UUID().uuidString,
-                                amountSat: ($0["amount_sat"] as? Int) ?? 0,
-                                label: $0["label"] as? String ?? "",
-                                confirmations: ($0["confirmations"] as? Int) ?? 0,
-                                date: $0["date"] as? String ?? "unconfirmed")
-                }.reversed()
-            }
-            if let a = try await rpc.call("getunusedaddress", ["wallet_path": wp]) as? String { receiveAddress = a }
-            if let l = try await rpc.call("listaddresses", ["wallet_path": wp]) as? [String] { addresses = l }
+            status = WalletStatus(try await callDict("ios_status"))
+            history = try await callArray("ios_history").map(HistoryItem.init)
+            if let a = try await call("ios_unused_address") as? String { receiveAddress = a }
         } catch { errorMessage = error.localizedDescription }
     }
 
-    /// Builds, signs and broadcasts. Amount in BTC as a string, or "!" for max.
-    func send(to address: String, amountBTC: String, feerate: String?, password: String?) async throws -> String {
-        guard let wp = walletPath else { throw RPCError(message: "No wallet open") }
-        var p: [String: Any] = ["wallet_path": wp, "destination": address, "amount": amountBTC, "addtransaction": true]
-        if let feerate, !feerate.isEmpty { p["feerate"] = feerate }
-        if let password, !password.isEmpty { p["password"] = password }
-        guard let tx = try await rpc.call("payto", p) as? String else { throw RPCError(message: "Could not create transaction") }
-        let txid = try await rpc.call("broadcast", ["tx": tx])
+    func loadFeeOptions() async {
+        if let d = try? await rpc.call("ios_fee_info") as? [String: Any] {
+            feeOptions = d.arr("etas").map(FeeOption.init)
+        }
+    }
+
+    // MARK: formatting shortcuts bound to the live unit / rate
+    static let mask = "••••••"
+    func amount(_ sat: Int, signed: Bool = false, withUnit: Bool = false) -> String {
+        if privacyMode { return withUnit ? Self.mask + " " + unit : Self.mask }
+        return Fmt.amount(sat, unit: unit, signed: signed, withUnit: withUnit)
+    }
+    func fiat(_ sat: Int) -> String? {
+        guard status.fiatEnabled else { return nil }
+        if privacyMode { return Self.mask }
+        return Fmt.fiat(sat, rate: status.fiatRate, ccy: status.fiatCcy)
+    }
+
+    // MARK: sending
+    func previewSend(to address: String, amountSat: Int?, max: Bool, feeRate: String, rbf: Bool) async throws -> TxPreview {
+        var p: [String: Any] = ["destination": address, "amount_sat": max ? "!" : (amountSat ?? 0),
+                                "fee_rate": feeRate, "rbf": rbf]
+        if !selectedCoins.isEmpty { p["coins"] = Array(selectedCoins) }
+        return TxPreview(try await callDict("ios_make_tx", p))
+    }
+
+    /// Signs (needs the wallet password if it has one) and broadcasts a previously previewed transaction.
+    func signAndBroadcast(psbt: String, password: String, label: String) async throws -> String {
+        let r = try await callDict("ios_sign_broadcast", ["tx": psbt, "password": pw(password), "broadcast": true, "label": label])
+        selectedCoins = []
         await refresh()
-        return "\(txid)"
+        return r.str("txid") ?? ""
     }
 
     func revealSeed(password: String?) async throws -> String {

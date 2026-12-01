@@ -13,6 +13,9 @@
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
   <key>UIFileSharingEnabled</key><true/>
   <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-  <key>NSCameraUsageDescription</key><string>Scan Bitcoin payment QR codes.</string>
-  <key>NSFaceIDUsageDescription</key><string>Unlock your wallet.</string>
+  <key>NSCameraUsageDescription</key><string>Scan Bitcoin addresses, payment requests, xpubs and PSBT QR codes.</string>
+  <key>NSFaceIDUsageDescription</key><string>Unlock Electrum and authorize sensitive actions such as sending bitcoin, viewing your seed or exporting keys.</string>
+  <key>UIBackgroundModes</key><array><string>fetch</string></array>
+  <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>org.electrum.ios.refresh</string></array>
+  <key>CFBundleIconName</key><string>AppIcon</string>
 </dict></plist>

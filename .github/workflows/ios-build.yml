@@ -61,7 +61,7 @@ jobs:
           [ "$(lipo -archs "$EXE")" = "arm64" ] || { echo "::error::main executable is not arm64-only: $(lipo -archs "$EXE")"; exit 1; }
           vtool -show-build "$EXE" | grep -q "platform IOS$" || { echo "::error::main executable is not built for iOS"; exit 1; }
           # bundled resources the app needs at launch
-          for f in python/lib/python3.13/os.py app/electrum/gui/ios_bridge/bootstrap.py app/electrum/gui/ios_bridge/preflight.py \
+          for f in python/lib/python3.13/os.py app/electrum/gui/ios_bridge/bootstrap.py app/electrum/gui/ios_bridge/preflight.py app/electrum/gui/ios_bridge/methods.py Assets.car \
                    app_packages/certifi/cacert.pem Frameworks/Python.framework/Python Frameworks/libsecp256k1.framework/libsecp256k1; do
             test -s "$APP/$f" || { echo "::error::missing or empty in bundle: $f"; exit 1; }
           done

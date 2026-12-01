@@ -1,109 +1,90 @@
 import SwiftUI
 
+/// Main wallet screen: status header (name, network state, balance) on top of the tab bar.
 struct WalletView: View {
     @EnvironmentObject var model: AppModel
+    @State private var showNetwork = false
 
     var body: some View {
-        TabView {
-            HistoryView().tabItem { Label("History", systemImage: "clock") }
-            SendView().tabItem { Label("Send", systemImage: "arrow.up.circle") }
-            ReceiveView().tabItem { Label("Receive", systemImage: "arrow.down.circle") }
-            AddressesView().tabItem { Label("Addresses", systemImage: "list.bullet") }
-            SettingsView().tabItem { Label("Settings", systemImage: "gear") }
-        }
-        .task { while !Task.isCancelled { await model.refresh(); try? await Task.sleep(nanoseconds: 15_000_000_000) } }
-    }
-}
-
-struct HistoryView: View {
-    @EnvironmentObject var model: AppModel
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("Balance (BTC)") {
-                    ForEach(model.balance.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
-                        HStack { Text(k.capitalized); Spacer(); Text(v).monospacedDigit() }
-                    }
-                }
-                Section("Transactions") {
-                    ForEach(model.history) { tx in
-                        VStack(alignment: .leading) {
-                            HStack { Text(tx.date); Spacer()
-                                Text(String(format: "%+.8f", Double(tx.amountSat) / 1e8)).monospacedDigit()
-                                    .foregroundStyle(tx.amountSat < 0 ? .red : .green) }
-                            if !tx.label.isEmpty { Text(tx.label).font(.footnote) }
-                            Text("\(tx.confirmations) confirmations").font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                }
+        VStack(spacing: 0) {
+            StatusHeader(showNetwork: $showNetwork)
+            TabView(selection: $model.selectedTab) {
+                HistoryView().tabItem { Label("History", systemImage: "clock") }.tag(AppTab.history)
+                SendView().tabItem { Label("Send", systemImage: "arrow.up.circle") }.tag(AppTab.send)
+                ReceiveView().tabItem { Label("Receive", systemImage: "arrow.down.circle") }.tag(AppTab.receive)
+                AddressesView().tabItem { Label("Addresses", systemImage: "list.bullet") }.tag(AppTab.addresses)
+                MoreView().tabItem { Label("More", systemImage: "ellipsis.circle") }.tag(AppTab.more)
             }
-            .refreshable { await model.refresh() }
-            .navigationTitle("History")
         }
+        .background(Theme.background)
+        .task {
+            while !Task.isCancelled {
+                await model.refresh()
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+        }
+        .task {
+            NotificationManager.shared.model = model
+            while !Task.isCancelled {
+                await NotificationManager.shared.poll()
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+        .sheet(isPresented: $showNetwork) { NavigationStack { NetworkView() } }
     }
 }
 
-struct SendView: View {
+struct StatusHeader: View {
     @EnvironmentObject var model: AppModel
-    @State private var address = ""
-    @State private var amount = ""
-    @State private var feerate = ""
-    @State private var password = ""
-    @State private var status: String?
-    var body: some View {
-        NavigationStack {
-            Form {
-                TextField("Address", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("Amount (BTC, or ! for max)", text: $amount).keyboardType(.numbersAndPunctuation)
-                TextField("Fee rate (sat/vB, optional)", text: $feerate).keyboardType(.decimalPad)
-                SecureField("Wallet password", text: $password)
-                Button("Sign & broadcast") { Task {
-                    do { status = "Sent: " + (try await model.send(to: address, amountBTC: amount, feerate: feerate, password: password)) }
-                    catch { status = error.localizedDescription }
-                } }.disabled(address.isEmpty || amount.isEmpty)
-                if let status { Text(status).font(.footnote) }
-            }.navigationTitle("Send")
-        }
-    }
-}
+    @Binding var showNetwork: Bool
 
-struct ReceiveView: View {
-    @EnvironmentObject var model: AppModel
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 16) {
-                QRCodeView(text: "bitcoin:" + model.receiveAddress).frame(width: 220, height: 220)
-                Text(model.receiveAddress).font(.footnote.monospaced()).textSelection(.enabled).padding(.horizontal)
-                Button("Copy") { UIPasteboard.general.string = model.receiveAddress }
-            }.navigationTitle("Receive")
-        }
+    private var s: WalletStatus { model.status }
+    private var dotColor: Color {
+        if s.connected { return s.synced ? Theme.positive : Theme.accent }
+        return s.connecting ? Theme.warning : Theme.negative
     }
-}
-
-struct AddressesView: View {
-    @EnvironmentObject var model: AppModel
-    var body: some View {
-        NavigationStack {
-            List(model.addresses, id: \.self) { Text($0).font(.footnote.monospaced()).textSelection(.enabled) }
-                .navigationTitle("Addresses")
+    private var host: String { s.server.split(separator: ":").first.map(String.init) ?? "" }
+    private var statusText: String {
+        if s.connected {
+            let state = s.synced ? "Synced" : "Syncing…"
+            return "\(state) · \(host) · #\(s.height)"
         }
+        return s.connecting ? "Connecting…" : "Offline"
     }
-}
 
-struct SettingsView: View {
-    @EnvironmentObject var model: AppModel
-    @State private var password = ""
-    @State private var seed: String?
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Backup") {
-                    SecureField("Wallet password", text: $password)
-                    Button("Show seed") { Task { seed = try? await model.revealSeed(password: password) } }
-                    if let seed { Text(seed).textSelection(.enabled) }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Image(systemName: model.hasPassword ? "lock.fill" : "lock.open").font(.caption).foregroundStyle(.secondary)
+                Text(s.walletName.isEmpty ? "Wallet" : s.walletName).font(.headline).lineLimit(1)
+                if s.watchingOnly { Text("watch-only").font(.caption2).padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Theme.warning.opacity(0.2), in: Capsule()) }
+                if s.testnet { Text("testnet").font(.caption2).padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Theme.accent.opacity(0.2), in: Capsule()) }
+                Spacer()
+                Button { model.privacyMode.toggle() } label: {
+                    Image(systemName: model.privacyMode ? "eye.slash" : "eye").foregroundStyle(.secondary)
+                }.buttonStyle(.plain).padding(.trailing, 6)
+                Button { showNetwork = true } label: {
+                    HStack(spacing: 6) { StatusDot(color: dotColor); Text(statusText).font(.caption).lineLimit(1) }
+                }.buttonStyle(.plain).foregroundStyle(.secondary)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(model.amount(s.total)).font(.system(size: 32, weight: .bold, design: .rounded)).monospacedDigit()
+                    .minimumScaleFactor(0.6).lineLimit(1)
+                Text(model.unit).font(.title3.weight(.medium)).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                if let f = model.fiat(s.total) { Text(f).foregroundStyle(.secondary) }
+                if s.unconfirmed != 0 {
+                    Text("\(model.amount(s.unconfirmed, signed: true)) unconfirmed").foregroundStyle(Theme.warning)
                 }
-                Button("Close wallet", role: .destructive) { Task { await model.closeWallet() } }
-            }.navigationTitle("Settings")
+            }.font(.subheadline)
         }
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation { model.privacyMode.toggle() } }   // tap the balance to hide / show
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card)
     }
 }
