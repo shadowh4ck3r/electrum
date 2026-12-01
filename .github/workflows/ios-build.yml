@@ -94,7 +94,9 @@ jobs:
             -o -iname 'startup_error.log' -o -iname 'id_rsa*' \) | head -20)
           [ -z "$files" ] || { echo "::error::forbidden files in the app bundle:"; echo "$files"; bad=1; }
           # private keys / extended private keys in Electrum's own code and third-party packages (not the Python stdlib)
-          keys=$(grep -rIlE '[xyzt]prv[1-9A-HJ-NP-Za-km-z]{50,}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' "$APP/app" "$APP/app_packages" 2>/dev/null | head -10 || true)
+          # extended private keys: scan Electrum code + packages. PEM private-key headers: Electrum code only
+          # (libraries such as cryptography contain the header text as format constants, which is not a leak).
+          keys=$( { grep -rIlE '[xyzt]prv[1-9A-HJ-NP-Za-km-z]{50,}' "$APP/app" "$APP/app_packages"; grep -rIlE -- '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' "$APP/app"; } 2>/dev/null | head -10 || true)
           [ -z "$keys" ] || { echo "::error::possible private key material in:"; echo "$keys"; bad=1; }
           paths=$(grep -rIE '/Users/[A-Za-z0-9_.-]+/' "$APP/app" 2>/dev/null | grep -v '/Users/runner/' | head -5 || true)
           [ -z "$paths" ] || { echo "::error::personal home-directory paths in app sources:"; echo "$paths"; bad=1; }
