@@ -26,7 +26,8 @@ import traceback
 from decimal import Decimal
 from typing import Any, Callable, Optional
 
-from electrum import bitcoin, constants, ecc
+import electrum_ecc as ecc
+from electrum import bitcoin, constants
 from electrum.bitcoin import is_address
 from electrum.fee_policy import FeePolicy, FEE_ETA_TARGETS
 from electrum.transaction import PartialTransaction, PartialTxOutput, Transaction, tx_from_any
@@ -486,7 +487,7 @@ class IOSBridge:
         return await self._run(work)
 
     async def ios_preview_uri(self, path: str, address: str, amount_sat: int = 0, memo: str = '') -> str:
-        from electrum.bitcoin import create_bip21_uri
+        from electrum.bip21 import create_bip21_uri
         return create_bip21_uri(address, int(amount_sat) or None, memo or None)
 
     async def ios_unused_address(self, path: str) -> str:
