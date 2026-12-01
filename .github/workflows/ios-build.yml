@@ -35,8 +35,11 @@ jobs:
       - name: Show real build errors
         if: failure()
         run: |
-          grep -nE "error:|codesign|rsync:|No such file|not found|Traceback" "$RUNNER_TEMP/xcb.log" \
-            | grep -v "note:" | head -25 | while IFS= read -r l; do echo "::error::${l:0:400}"; done || true
+          L="$RUNNER_TEMP/xcb.log"
+          grep -vE '^\++ ' "$L" > "$RUNNER_TEMP/clean.log" || true   # drop shell-trace lines
+          grep -nE "error|fatal|Traceback|No such file|command not found|Permission denied|invalid" "$RUNNER_TEMP/clean.log" \
+            | grep -v "note:" | sed -n '1,30p' | while IFS= read -r l; do echo "::error::${l:0:400}"; done || true
+          tail -40 "$RUNNER_TEMP/clean.log" | while IFS= read -r l; do echo "::warning::${l:0:300}"; done || true
       - name: Upload full build log
         if: failure()
         uses: actions/upload-artifact@v4
@@ -47,7 +50,34 @@ jobs:
         working-directory: contrib/ios
         run: |
           APP=$(find ~/Library/Developer/Xcode/DerivedData -type d -path '*Release-iphoneos/Electrum.app' | head -1)
+          test -n "$APP" || { echo "::error::Electrum.app not found"; exit 1; }
           bash scripts/verify_bundle.sh "$APP"
+      - name: Verify .app structure, architecture and signatures
+        working-directory: contrib/ios
+        run: |
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -type d -path '*Release-iphoneos/Electrum.app' | head -1)
+          EXE="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          echo "main executable: $EXE"
+          [ "$(lipo -archs "$EXE")" = "arm64" ] || { echo "::error::main executable is not arm64-only: $(lipo -archs "$EXE")"; exit 1; }
+          vtool -show-build "$EXE" | grep -q "platform IOS$" || { echo "::error::main executable is not built for iOS"; exit 1; }
+          # bundled resources the app needs at launch
+          for f in python/lib/python3.13/os.py app/electrum/gui/ios_bridge/bootstrap.py app/electrum/gui/ios_bridge/preflight.py \
+                   app_packages/certifi/cacert.pem Frameworks/Python.framework/Python Frameworks/libsecp256k1.framework/libsecp256k1; do
+            test -s "$APP/$f" || { echo "::error::missing or empty in bundle: $f"; exit 1; }
+          done
+          # every embedded framework: arm64 and (where signed) a valid signature
+          bad=0; n=0
+          for fw in "$APP"/Frameworks/*.framework; do
+            n=$((n+1)); name=$(basename "$fw" .framework); bin="$fw/$name"
+            [ -f "$bin" ] || { echo "::error::$fw has no binary"; bad=1; continue; }
+            a=$(lipo -archs "$bin" 2>/dev/null || echo "?")
+            [ "$a" = "arm64" ] || { echo "::error::$name archs=$a"; bad=1; }
+            if [ -d "$fw/_CodeSignature" ] && ! codesign --verify --strict "$fw" 2>"$RUNNER_TEMP/cs.err"; then
+              echo "::error::invalid signature on $name: $(head -c 200 "$RUNNER_TEMP/cs.err")"; bad=1
+            fi
+          done
+          echo "frameworks checked: $n"
+          [ "$bad" = 0 ]
       - name: Package unsigned IPA (for AltStore/Sideloadly/SideStore re-signing)
         working-directory: contrib/ios
         run: |
@@ -55,6 +85,9 @@ jobs:
           test -n "$APP" || { echo "Electrum.app not found"; exit 1; }
           mkdir -p Payload && cp -R "$APP" Payload/
           zip -qry Electrum-unsigned.ipa Payload
+          unzip -tq Electrum-unsigned.ipa
+          unzip -l Electrum-unsigned.ipa | grep -q "Payload/Electrum.app/Info.plist" || { echo "::error::IPA has no Info.plist"; exit 1; }
+          ls -lh Electrum-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Electrum-unsigned-ipa

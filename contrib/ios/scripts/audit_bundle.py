@@ -417,23 +417,84 @@ def audit_crypto(pkgs, app=None):
             err("Cryptodome is installed but has no native-extension stubs (.fwork)")
 
 
-def audit_backend_versions(pkgs):
-    """Electrum (electrum/crypto.py and electrum_aionostr/crypto_aes.py) accepts a crypto backend only
-    if tuple(map(int, __version__.split('.'))) works, inside `except Exception: pass`. A version like
-    '47.0.0.dev1' therefore silently makes Electrum think the backend is not installed."""
-    checks = [('cryptography', os.path.join(pkgs, 'cryptography', '__about__.py')),
-              ('Cryptodome', os.path.join(pkgs, 'Cryptodome', '__init__.py'))]
-    for name, path in checks:
-        if not os.path.isfile(path):
+def _find_cryptography_rust(pkgs, app):
+    cands = [os.path.join(pkgs, 'cryptography', 'hazmat', 'bindings', '_rust.abi3.so')]
+    if app:
+        cands.append(os.path.join(app, 'Frameworks', 'cryptography.hazmat.bindings._rust.framework',
+                                  'cryptography.hazmat.bindings._rust'))
+    return next((c for c in cands if os.path.isfile(c)), None)
+
+
+def audit_backend_versions(pkgs, src, app=None):
+    """cryptography must stay byte-for-byte as shipped (its Rust extension compares the exact
+    __version__ string, e.g. b'47.0.0.dev1'). Instead Electrum's own version parsing must tolerate
+    '.devN': electrum.util.versiontuple and electrum_aionostr (patched at build time)."""
+    about = os.path.join(pkgs, 'cryptography', '__about__.py')
+    if os.path.isfile(about):
+        text = open(about, errors='replace').read()
+        m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.M)
+        if 'iOS build' in text or 'iOS patch' in text:
+            err("cryptography/__about__.py was modified: its Rust extension would reject the changed "
+                "version. Leave cryptography untouched and patch electrum_aionostr instead")
+        rust = _find_cryptography_rust(pkgs, app)
+        if m and rust:
+            if m.group(1).encode() not in open(rust, 'rb').read():
+                warn(f"cryptography.__version__ {m.group(1)!r} not found as a string in its Rust extension "
+                     "(cannot confirm they match)")
+    util_py = os.path.join(src, 'electrum', 'util.py')
+    if os.path.isfile(util_py) and 'invalid version string' not in open(util_py, errors='replace').read():
+        err("electrum/util.py: versiontuple() is not tolerant of '.devN' suffixes; electrum.crypto would "
+            "treat cryptography 47.0.0.dev1 as not installed")
+    pkg = os.path.join(pkgs, 'electrum_aionostr')
+    for p in walk_files(pkg) if os.path.isdir(pkg) else []:
+        if not p.endswith('.py'):
             continue
-        m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', open(path, errors='replace').read(), re.M)
-        if not m:
-            continue
-        try:
-            tuple(map(int, m.group(1).split('.')))
-        except ValueError:
-            err(f"{name}.__version__ = {m.group(1)!r}: Electrum's versiontuple() raises on it, so Electrum "
-                f"would silently treat {name} as not installed (see scripts/patch_cryptography_version.py)")
+        t = open(p, errors='replace').read()
+        if ('versiontuple(' in t or 'tuple(map(int' in t) and '_ios_versiontuple' not in t:
+            err(f"electrum_aionostr/{os.path.relpath(p, pkg)}: unpatched version parsing "
+                "(scripts/patch_electrum_aionostr.py)")
+
+
+def audit_tls_bundle(pkgs):
+    ca = os.path.join(pkgs, 'certifi', 'cacert.pem')
+    if not os.path.isfile(ca) or os.path.getsize(ca) < 100_000:
+        err("certifi/cacert.pem is missing or truncated: TLS to Electrum servers would fail "
+            "with SSLCertVerificationError")
+
+
+def audit_runtime_layout(app):
+    py = os.path.join(app, 'python', 'lib')
+    pyver = next((d for d in sorted(os.listdir(py)) if d.startswith('python3')), None) if os.path.isdir(py) else None
+    if not pyver:
+        err("python/lib/python3.x (stdlib) is missing from the bundle")
+        return
+    std = os.path.join(py, pyver)
+    for rel in ('os.py', 'ssl.py', 'encodings/__init__.py', 'asyncio/__init__.py', 'sqlite3/__init__.py',
+                'json/__init__.py', 'http/client.py'):
+        if not os.path.isfile(os.path.join(std, rel)):
+            err(f"python/lib/{pyver}/{rel} is missing")
+    dyn = os.path.join(std, 'lib-dynload')
+    for mod in ('_ssl', '_socket', '_asyncio', '_sqlite3', '_hashlib', 'select'):
+        if not any(f.startswith(mod + '.') and f.endswith('.fwork') for f in
+                   (os.listdir(dyn) if os.path.isdir(dyn) else [])):
+            err(f"stdlib extension {mod} has no .fwork stub in lib-dynload")
+    for rel in ('app/electrum/gui/ios_bridge/bootstrap.py', 'app/electrum/gui/ios_bridge/preflight.py',
+                'app/electrum/gui/ios_bridge/server.py', 'app/electrum/__init__.py'):
+        if not os.path.isfile(os.path.join(app, rel)):
+            err(f"{rel} is missing from the bundle")
+    plist = os.path.join(app, 'Info.plist')
+    if os.path.isfile(plist):
+        with open(plist, 'rb') as fh:
+            pl = plistlib.load(fh)
+        for k in ('CFBundleIdentifier', 'CFBundleExecutable'):
+            if not pl.get(k):
+                err(f"Info.plist: {k} missing")
+        if not pl.get('MinimumOSVersion'):
+            warn("Info.plist: MinimumOSVersion missing")
+        if 'arm64' not in (pl.get('UIRequiredDeviceCapabilities') or []):
+            warn("Info.plist: UIRequiredDeviceCapabilities does not list arm64")
+    else:
+        err("Info.plist missing")
 
 
 def audit_ecc_patch(pkgs):
@@ -473,7 +534,10 @@ def main():
     audit_requirements(pkgs)
     audit_import_tree(src, pkgs, ROOTS)
     audit_crypto(pkgs, app)
-    audit_backend_versions(pkgs)
+    audit_backend_versions(pkgs, src, app)
+    audit_tls_bundle(pkgs)
+    if app:
+        audit_runtime_layout(app)
     audit_ecc_patch(pkgs)
     audit_ios_bridge(src)
 

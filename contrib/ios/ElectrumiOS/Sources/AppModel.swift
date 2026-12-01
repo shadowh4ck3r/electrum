@@ -37,14 +37,21 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: lifecycle
+    private var started = false
+
     func start() {
+        // Py_Initialize must run exactly once per process (SwiftUI may re-run .task on scene changes).
+        guard !started else { return }
+        started = true
         try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("rpc_info.json"))
         try? FileManager.default.removeItem(at: startupLogURL)
         let dataPath = dataDir.path
         let bundle = Bundle.main.bundlePath
         let home = bundle + "/python"
         let paths = [home + "/lib/python3.13", home + "/lib/python3.13/lib-dynload", bundle + "/app", bundle + "/app_packages"]
-        Thread.detachNewThread { [weak self] in
+        // Secondary threads get a 512 KB stack by default; CPython + Electrum's imports and wallet
+        // code recurse deeply, so give the interpreter thread a desktop-sized stack.
+        let pyThread = Thread { [weak self] in
             let rc = PythonRunner.runDaemon(withDataDir: dataPath, pythonHome: home, modulePaths: paths)
             NSLog("Electrum core exited with code \(rc)")
             if rc != 0 {
@@ -54,6 +61,10 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+        pyThread.name = "electrum-python"
+        pyThread.stackSize = 32 * 1024 * 1024
+        pyThread.qualityOfService = .userInitiated
+        pyThread.start()
         Task {
             do { try await rpc.waitUntilReady(); phase = .ready }
             catch { phase = .failed(failureText(error.localizedDescription)) }

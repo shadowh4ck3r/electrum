@@ -9,6 +9,8 @@ run() imports and exercises every native/third-party dependency, collecting ALL 
 their real error messages, so a single launch tells us everything that is wrong.
 """
 import importlib
+import os
+import re
 import sys
 import traceback
 
@@ -50,8 +52,18 @@ def _try_import(name):
         return _why(e)
 
 
-def _versiontuple(v):  # identical to electrum.util.versiontuple / electrum_aionostr.crypto_aes
-    return tuple(map(int, (v.split("."))))
+def _versiontuple(v):  # same semantics as the (iOS-tolerant) electrum.util.versiontuple
+    parts = []
+    for p in str(v).split("."):
+        m = re.match(r"\d+", p)
+        if m is None:
+            break
+        parts.append(int(m.group(0)))
+        if m.end() != len(p):
+            break
+    if not parts:
+        raise ValueError(f"invalid version string: {v!r}")
+    return tuple(parts)
 
 
 def _check_cryptography():
@@ -60,8 +72,7 @@ def _check_cryptography():
     try:
         _versiontuple(cryptography.__version__)
     except Exception as e:
-        raise RuntimeError(f"cryptography.__version__={cryptography.__version__!r} breaks Electrum's "
-                           f"versiontuple(): {e}")
+        raise RuntimeError(f"cryptography.__version__={cryptography.__version__!r} not parseable: {e}")
     from cryptography import exceptions  # noqa
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.backends import default_backend
@@ -89,6 +100,65 @@ def _check_ecc():
     pub = key.get_public_key_bytes(compressed=True)
     assert len(pub) == 33
     return "electrum_ecc ok (libsecp256k1 loaded)"
+
+
+def _check_tls():
+    """A CA bundle must load and be non-trivial, both explicitly (interface.py uses certifi.where())
+    and through OpenSSL's default lookup (aiohttp / exchange rates use SSL_CERT_FILE)."""
+    import ssl
+    import certifi
+    path = certifi.where()
+    if not os.path.isfile(path):
+        raise RuntimeError(f"certifi bundle missing: {path}")
+    n = ssl.create_default_context(cafile=path).cert_store_stats().get("x509_ca", 0)
+    if n < 50:
+        raise RuntimeError(f"only {n} CA certificates loaded from {path}")
+    env = os.environ.get("SSL_CERT_FILE")
+    if not env or not os.path.isfile(env):
+        raise RuntimeError(f"SSL_CERT_FILE is not set to an existing file (got {env!r})")
+    m = ssl.create_default_context().cert_store_stats().get("x509_ca", 0)
+    if m < 50:
+        raise RuntimeError(f"default SSL context found only {m} CA certificates (SSL_CERT_FILE={env})")
+    return f"tls ok ({n} CAs, default context {m})"
+
+
+def _check_event_loop():
+    """Electrum runs its asyncio loop in a worker thread (util.create_and_start_event_loop); make
+    sure a selector loop works there and that uvloop is not in play."""
+    import asyncio
+    import socket
+    import threading
+    if "uvloop" in sys.modules:
+        raise RuntimeError("uvloop is loaded; it is not supported on iOS")
+    out = {}
+
+    async def probe():
+        a, b = socket.socketpair()
+        r, w = await asyncio.open_connection(sock=a)
+        b.sendall(b"x")
+        out["data"] = await asyncio.wait_for(r.readexactly(1), 5)
+        w.close()
+        b.close()
+        await asyncio.sleep(0)
+        await asyncio.get_running_loop().run_in_executor(None, lambda: None)
+
+    def work():
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(probe())
+        except BaseException as e:  # noqa
+            out["err"] = e
+        finally:
+            loop.close()
+
+    t = threading.Thread(target=work)
+    t.start()
+    t.join(15)
+    if t.is_alive():
+        raise RuntimeError("asyncio probe hung in worker thread")
+    if "err" in out:
+        raise out["err"]
+    return "asyncio worker-thread loop ok"
 
 
 def run():
@@ -121,5 +191,11 @@ def run():
     except BaseException as e:  # noqa
         lines.append(f"FAIL electrum_ecc: {_why(e)}")
         ok = False
+    for label, fn, critical in (("tls", _check_tls, True), ("asyncio", _check_event_loop, True)):
+        try:
+            lines.append(fn())
+        except BaseException as e:  # noqa
+            lines.append(f"{'FAIL' if critical else 'warn'} {label}: {_why(e)}")
+            ok = ok and not critical
     lines.append("PREFLIGHT " + ("OK" if ok else "FAILED"))
     return ok, "\n".join(lines)

@@ -1184,7 +1184,23 @@ def send_exception_to_crash_reporter(e: BaseException):
 
 
 def versiontuple(v):
-    return tuple(map(int, (v.split("."))))
+    """Parse a dotted version string into a tuple of ints, e.g. "4.5.1" -> (4, 5, 1).
+
+    Pre/dev/post/local suffixes are ignored instead of raising, e.g. "47.0.0.dev1" -> (47, 0, 0),
+    "2.1rc1" -> (2, 1), "1.2+local" -> (1, 2). (The BeeWare iOS wheel of `cryptography` reports a
+    ".devN" version; raising here made crypto.py believe the backend was not installed.)
+    """
+    parts = []
+    for part in str(v).split("."):
+        m = re.match(r"\d+", part)
+        if m is None:
+            break
+        parts.append(int(m.group(0)))
+        if m.end() != len(part):  # suffix like "rc1" / "+local": stop after this component
+            break
+    if not parts:
+        raise ValueError(f"invalid version string: {v!r}")
+    return tuple(parts)
 
 
 def read_json_file(path):
