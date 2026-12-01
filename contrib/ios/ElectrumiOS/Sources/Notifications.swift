@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import UserNotifications
 import BackgroundTasks
@@ -23,7 +24,9 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
     override init() {
         alertsEnabled = UserDefaults.standard.bool(forKey: "notif_enabled")
         hideAmountsOnLockScreen = UserDefaults.standard.object(forKey: "notif_hide_amounts") as? Bool ?? true
-        seen = (UserDefaults.standard.dictionary(forKey: "notif_seen") as? [String: String]) ?? [:]
+        // Only hashed transaction ids are persisted (UserDefaults lands in device backups); drop legacy raw txids.
+        seen = ((UserDefaults.standard.dictionary(forKey: "notif_seen") as? [String: String]) ?? [:])
+            .filter { $0.key.count == 20 }
         super.init()
         UNUserNotificationCenter.current().delegate = self
     }
@@ -39,6 +42,10 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         let ok = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         permissionDenied = !ok
         return ok
+    }
+
+    private func key(_ txid: String) -> String {
+        SHA256.hash(data: Data(("seen:" + txid).utf8)).prefix(10).map { String(format: "%02x", $0) }.joined()
     }
 
     private func persistSeen() {
@@ -63,17 +70,17 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         switch kind {
         case "received", "sent":
             if height > 0 {                       // already confirmed when first seen = history, not news
-                seen[txid] = "confirmed"; persistSeen(); return
+                seen[key(txid)] = "confirmed"; persistSeen(); return
             }
-            guard seen[txid] == nil else { return }
-            seen[txid] = "unconfirmed"; persistSeen()
+            guard seen[key(txid)] == nil else { return }
+            seen[key(txid)] = "unconfirmed"; persistSeen()
             await post(id: "\(txid):unconfirmed",
                        title: kind == "received" ? "Bitcoin received" : "Transaction broadcast",
                        amount: amount, unit: unit, detail: kind == "received" ? "Incoming payment (unconfirmed)" : "Outgoing payment sent to the network")
         case "confirmed":
             // only alert for txs we told the user about while they were unconfirmed
-            guard seen[txid] == "unconfirmed" else { seen[txid] = "confirmed"; persistSeen(); return }
-            seen[txid] = "confirmed"; persistSeen()
+            guard seen[key(txid)] == "unconfirmed" else { seen[key(txid)] = "confirmed"; persistSeen(); return }
+            seen[key(txid)] = "confirmed"; persistSeen()
             await post(id: "\(txid):confirmed", title: "Transaction confirmed",
                        amount: amount, unit: unit, detail: amount >= 0 ? "Your incoming payment confirmed" : "Your payment confirmed")
         default: break

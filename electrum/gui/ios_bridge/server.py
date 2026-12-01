@@ -7,6 +7,7 @@ It blocks until the daemon stops. Connection details (random port, random
 password) are written to <data_dir>/rpc_info.json (mode 0600) for the Swift
 side to read; the socket only listens on 127.0.0.1.
 """
+import shutil
 import json
 import os
 import secrets
@@ -63,6 +64,7 @@ def main(data_dir: str, testnet: bool = False, server: Optional[str] = None) -> 
     from electrum import daemon
 
     os.makedirs(data_dir, mode=0o700, exist_ok=True)
+    shutil.rmtree(os.path.join(data_dir, 'backups'), ignore_errors=True)  # transient share copies of wallet files
     wallets_dir = os.path.join(data_dir, 'wallets')
     os.makedirs(wallets_dir, mode=0o700, exist_ok=True)
 
@@ -88,6 +90,13 @@ def main(data_dir: str, testnet: bool = False, server: Optional[str] = None) -> 
     # all other ios_* RPCs (status, history, tx details, RBF/CPFP, coins, network, console, ...)
     from . import methods
     methods.register_all(d.commands_server, methods.IOSBridge(d, loop, wallets_dir))
+
+    # Defence in depth: the app needs only these stock Electrum commands. Everything else (getprivatekeys,
+    # password, payto, broadcast, run_cmdline, gui, ...) is removed so a leaked RPC credential cannot use it.
+    allowed = {'ping', 'load_wallet', 'close_wallet', 'create', 'restore', 'getseed'}
+    methods_map = d.commands_server._methods
+    for name in [n for n in methods_map if not n.startswith('ios_') and n not in allowed]:
+        del methods_map[name]
 
     _write_private_json(os.path.join(data_dir, RPC_INFO_FILENAME),
                         {'port': port, 'user': user, 'password': password})

@@ -3,12 +3,18 @@ on:
   push:
     branches: [ios]
   workflow_dispatch:
+
+permissions:
+  contents: read          # least privilege: this workflow only reads the repo and uploads artifacts
+
 jobs:
   build:
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # don't leave the GITHUB_TOKEN in .git/config of the build tree
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -78,6 +84,22 @@ jobs:
           done
           echo "frameworks checked: $n"
           [ "$bad" = 0 ]
+      - name: Release hygiene gate (no wallets, keys or signing material in the app)
+        run: |
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -type d -path '*Release-iphoneos/Electrum.app' | head -1)
+          test -n "$APP" || { echo "::error::Electrum.app not found"; exit 1; }
+          bad=0
+          files=$(find "$APP" -type f \( -iname '*.mobileprovision' -o -iname '*.p12' -o -iname '*.pfx' -o -iname '*.keystore' -o -iname '*.jks' \
+            -o -iname '.env*' -o -iname 'default_wallet*' -o -iname '*_backup_*' -o -iname '*.wallet' -o -iname 'rpc_info.json' \
+            -o -iname 'startup_error.log' -o -iname 'id_rsa*' \) | head -20)
+          [ -z "$files" ] || { echo "::error::forbidden files in the app bundle:"; echo "$files"; bad=1; }
+          # private keys / extended private keys in Electrum's own code and third-party packages (not the Python stdlib)
+          keys=$(grep -rIlE '[xyzt]prv[1-9A-HJ-NP-Za-km-z]{50,}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' "$APP/app" "$APP/app_packages" 2>/dev/null | head -10 || true)
+          [ -z "$keys" ] || { echo "::error::possible private key material in:"; echo "$keys"; bad=1; }
+          paths=$(grep -rIE '/Users/[A-Za-z0-9_.-]+/' "$APP/app" 2>/dev/null | grep -v '/Users/runner/' | head -5 || true)
+          [ -z "$paths" ] || { echo "::error::personal home-directory paths in app sources:"; echo "$paths"; bad=1; }
+          [ "$bad" = 0 ] && echo "hygiene gate passed"
+          [ "$bad" = 0 ]
       - name: Package unsigned IPA (for AltStore/Sideloadly/SideStore re-signing)
         working-directory: contrib/ios
         run: |
@@ -88,7 +110,10 @@ jobs:
           unzip -tq Electrum-unsigned.ipa
           unzip -l Electrum-unsigned.ipa | grep -q "Payload/Electrum.app/Info.plist" || { echo "::error::IPA has no Info.plist"; exit 1; }
           ls -lh Electrum-unsigned.ipa
+          shasum -a 256 Electrum-unsigned.ipa | tee Electrum-unsigned.ipa.sha256   # publish this next to the IPA
       - uses: actions/upload-artifact@v4
         with:
           name: Electrum-unsigned-ipa
-          path: contrib/ios/Electrum-unsigned.ipa
+          path: |
+            contrib/ios/Electrum-unsigned.ipa
+            contrib/ios/Electrum-unsigned.ipa.sha256

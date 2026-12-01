@@ -53,3 +53,26 @@ contrib/osx/*.dylib
 
 contrib/ios/build/
 contrib/ios/Electrum.xcodeproj/
+
+# --- iOS edition: never commit wallets, keys, signing material or build output ---
+contrib/ios/Payload/
+contrib/ios/*.ipa
+*.ipa
+*.mobileprovision
+*.p12
+*.pfx
+*.cer
+*.certSigningRequest
+*.xcarchive
+.env
+.env.*
+default_wallet*
+*_backup_*
+*.wallet
+rpc_info.json
+startup_error.log
+/*.patch
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.DS_Store

@@ -232,11 +232,47 @@ struct PSBTQRView: View {
 
 struct ConsoleView: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var security: SecurityManager
+    @State private var unlocked = false
+    @State private var lockMessage = "Authenticate to use the developer console."
     @State private var input = ""
     @State private var log = "Electrum console. Objects: wallet, network, daemon, config, commands.\nExample: wallet.get_receiving_addresses()[:3]\n"
     @State private var busy = false
 
+    /// The console runs arbitrary Python inside the wallet process (it can reach the seed of an unencrypted
+    /// wallet), so it is locked behind Face ID / passcode every time it is opened and re-locks on leave.
     var body: some View {
+        Group {
+            if unlocked { consoleContent }
+            else {
+                VStack(spacing: 14) {
+                    Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary)
+                    Text("Developer console").font(.headline)
+                    Text(lockMessage).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Button("Unlock") { Task { await unlock() } }.buttonStyle(.borderedProminent)
+                }
+                .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.background)
+                .navigationTitle("Console").navigationBarTitleDisplayMode(.inline)
+            }
+        }
+        .task { if !unlocked { await unlock() } }
+        .onDisappear { lockAgain() }
+    }
+
+    private func unlock() async {
+        guard security.canAuthenticate else { lockMessage = "Set a device passcode to use the console."; return }
+        guard await security.authenticate("Open the developer console") else { lockMessage = "Authentication failed."; return }
+        do { _ = try await model.rpc.call("ios_console_arm", ["enable": true, "seconds": 600]); unlocked = true }
+        catch { lockMessage = error.localizedDescription }
+    }
+
+    private func lockAgain() {
+        unlocked = false
+        Task { _ = try? await model.rpc.call("ios_console_arm", ["enable": false]) }
+    }
+
+    private var consoleContent: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {

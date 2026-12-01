@@ -37,8 +37,22 @@ final class AppModel: ObservableObject {
         try? FileManager.default.createDirectory(
             at: dir.appendingPathComponent("wallets", isDirectory: true),
             withIntermediateDirectories: true)
+        Self.hardenStorage(dir)
         dataDir = dir
         rpc = RPCClient(dataDir: dir)
+    }
+
+    /// Wallet files must never be silently copied to iCloud / iTunes backups, and stay encrypted at
+    /// rest by iOS until the first unlock after boot (needed for background refresh).
+    private static func hardenStorage(_ dir: URL) {
+        let fm = FileManager.default
+        for var u in [dir, dir.appendingPathComponent("wallets", isDirectory: true)] {
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? u.setResourceValues(values)
+            try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                  ofItemAtPath: u.path)
+        }
     }
 
     // MARK: lifecycle

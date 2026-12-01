@@ -17,3 +17,13 @@ These GPG public keys can be found in the Electrum git repository,
 in the top-level `pubkeys` folder.
 
 Please also include what name we should use for you when giving credit for the report.
+
+## Electrum for iOS (Toolsbrain Edition)
+
+Problems that are specific to the iOS app (SwiftUI front end, `electrum/gui/ios_bridge/`,
+`contrib/ios/`, release builds) are **not** Electrum core bugs. Please do not report them to the
+upstream Electrum maintainers listed above. Report them privately through this fork's
+["Report a vulnerability"](https://github.com/shadowh4ck3r/electrum/security/advisories/new) form.
+
+Never post wallet files, seed phrases, private keys or passwords in issues, even redacted screenshots.
+Release `.ipa` files are published together with a `.sha256` checksum; verify it before installing.

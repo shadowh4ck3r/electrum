@@ -15,6 +15,7 @@ import base64
 import collections
 import concurrent.futures
 import contextlib
+import functools
 import io
 import json
 import os
@@ -48,6 +49,7 @@ class IOSBridge:
         # single worker => serialised, off-loop wallet access
         self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="ios-wallet")
         self._console_ns = {}  # persistent console globals, per wallet path
+        self._console_armed_until = 0.0  # debug console is locked until the user unlocks it in the UI
         # transaction events for local notifications (Swift polls `ios_poll_events`)
         self._events = collections.deque(maxlen=500)
         self._event_seq = 0
@@ -601,7 +603,13 @@ class IOSBridge:
             bdir = os.path.join(os.path.dirname(self.wallets_dir), 'backups')
             os.makedirs(bdir, mode=0o700, exist_ok=True)
             dst = os.path.join(bdir, f"{os.path.basename(src)}_backup_{time.strftime('%Y%m%d-%H%M%S')}")
+            for old in os.listdir(bdir):            # shared copies are transient: keep only the newest
+                try:
+                    os.remove(os.path.join(bdir, old))
+                except OSError:
+                    pass
             shutil.copyfile(src, dst)
+            os.chmod(dst, 0o600)
             return dst
         return await self._run(work)
 
@@ -895,9 +903,17 @@ class IOSBridge:
         return await self._run(work)
 
     # ------------------------------------------------------------------ console
+    async def ios_console_arm(self, enable: bool = True, seconds: int = 600) -> bool:
+        """The console can run arbitrary Python inside the wallet process, so it stays locked until the UI
+        has authenticated the user (Face ID / passcode) and arms it for a short time. Never persisted."""
+        self._console_armed_until = (time.monotonic() + max(1, min(int(seconds), 1800))) if enable else 0.0
+        return bool(enable)
+
     async def ios_console(self, path: str, code: str) -> dict:
         """Evaluates a Python snippet with `wallet`, `network`, `daemon`, `config`, `commands` in scope
         (mirrors the Qt Console tab). Runs on the wallet worker thread; stdout/stderr are captured."""
+        if time.monotonic() >= self._console_armed_until:
+            raise UserFacingException("The console is locked. Leave and re-open it to unlock with Face ID / passcode.")
         def work():
             from electrum import commands as _commands
             w = self.daemon.get_wallet(path)
@@ -919,8 +935,23 @@ class IOSBridge:
         return await self._run(work)
 
 
+def _readable_errors(fn):
+    """The daemon turns any non-UserFacingException into the useless text "internal error while executing
+    RPC". Re-raise it with the exception type and message so the UI can show what actually failed (the
+    message goes only to the local app UI; it never contains secrets, which are not part of exceptions)."""
+    @functools.wraps(fn)
+    async def inner(*args, **kwargs):
+        try:
+            return await fn(*args, **kwargs)
+        except (UserFacingException, asyncio.CancelledError):
+            raise
+        except Exception as e:
+            raise UserFacingException(f"{type(e).__name__}: {e}") from e
+    return inner
+
+
 def register_all(commands_server, bridge: IOSBridge) -> None:
     """Registers every public `ios_*` coroutine of `bridge` on the daemon's JSON-RPC server."""
     for name in dir(bridge):
         if name.startswith('ios_'):
-            commands_server.register_method(name, getattr(bridge, name))
+            commands_server.register_method(name, _readable_errors(getattr(bridge, name)))
