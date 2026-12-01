@@ -1,23 +1,24 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Wallet picker content shared by the welcome screen and "Switch wallet" (no NavigationStack of its own).
 struct WalletPickerContent: View {
     @EnvironmentObject var model: AppModel
     var onOpened: (() -> Void)? = nil
 
-    @State private var showImporter = false
-    @State private var pendingPath: String?
-    @State private var needsPassword = false
+    private enum WalletAlert {
+        case password(path: String, hint: String?)
+        case failure(String)
+    }
+
+    @State private var activeAlert: WalletAlert?
     @State private var password = ""
     @State private var showCreate = false
-    @State private var error: String?
     @State private var localWallets: [String] = []
 
     var body: some View {
         List {
             Section {
-                Button { showImporter = true } label: { Label("Open wallet file…", systemImage: "folder") }
+                Button { pickFile() } label: { Label("Open wallet file…", systemImage: "folder") }
                 Button { showCreate = true } label: { Label("Create or restore wallet", systemImage: "plus.circle") }
             }
             if !localWallets.isEmpty {
@@ -33,44 +34,102 @@ struct WalletPickerContent: View {
                     }
                 }
             }
-            if let error { Section { Text(error).foregroundStyle(Theme.negative).textSelection(.enabled) } }
         }
         .onAppear { localWallets = model.listLocalWallets() }
-        // Desktop Electrum wallet files usually have NO extension (e.g. `default_wallet`), so accept any file.
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item, .data]) { result in
-            switch result {
-            case .success(let url):
-                do {
-                    let p = try model.importWalletFile(url)   // security-scoped access + copy into the sandbox
-                    localWallets = model.listLocalWallets()
-                    Task { await open(p) }
-                } catch { self.error = error.localizedDescription }
-            case .failure(let e): error = e.localizedDescription
+        // One alert for both the password prompt and errors (several `.alert`s on one view clash).
+        .alert(alertTitle, isPresented: alertBinding, presenting: activeAlert) { alert in
+            switch alert {
+            case .password(let path, _):
+                SecureField("Password", text: $password)
+                Button("Unlock") {
+                    let pw = password; password = ""
+                    Task { await unlock(path: path, password: pw) }
+                }
+                Button("Cancel", role: .cancel) { password = "" }
+            case .failure:
+                Button("OK", role: .cancel) {}
             }
-        }
-        .alert("Wallet password", isPresented: $needsPassword) {
-            SecureField("Password", text: $password)
-            Button("Unlock") { Task { await unlock() } }
-            Button("Cancel", role: .cancel) { password = "" }
+        } message: { alert in
+            switch alert {
+            case .password(_, let hint): if let hint { Text(hint) }
+            case .failure(let message): Text(message)
+            }
         }
         .sheet(isPresented: $showCreate, onDismiss: { localWallets = model.listLocalWallets(); if model.walletPath != nil { onOpened?() } }) {
             CreateWalletView()
         }
     }
 
-    private func open(_ path: String) async {
-        error = nil; pendingPath = path
-        do {
-            if try await model.inspectWallet(path: path) { needsPassword = true }
-            else { try await model.openWallet(path: path, password: nil); onOpened?() }
-        } catch { self.error = error.localizedDescription }
+    private var alertTitle: String {
+        switch activeAlert {
+        case .password: return "Wallet password"
+        case .failure: return "Couldn't open wallet"
+        case nil: return ""
+        }
     }
 
-    private func unlock() async {
-        guard let path = pendingPath else { return }
-        do { try await model.openWallet(path: path, password: password); onOpened?() }
-        catch { self.error = error.localizedDescription }
-        password = ""
+    private var alertBinding: Binding<Bool> {
+        Binding(get: { activeAlert != nil }, set: { if !$0 { activeAlert = nil } })
+    }
+
+    // MARK: picking + importing
+
+    private func pickFile() {
+        WalletFilePicker.present { result in
+            switch result {
+            case .success(let url): Task { await importAndOpen(url) }
+            case .failure(let e): activeAlert = .failure(e.localizedDescription)
+            }
+        }
+    }
+
+    private func importAndOpen(_ url: URL) async {
+        let path: String
+        do {
+            path = try model.importPickedWallet(url)
+            WalletFilePicker.discardTemporaryCopy(url)
+        } catch {
+            activeAlert = .failure("Could not copy the file into the app: \(error.localizedDescription)")
+            return
+        }
+        localWallets = model.listLocalWallets()
+        do {
+            let encrypted = try await model.inspectWalletChecked(path: path)
+            if encrypted { activeAlert = .password(path: path, hint: nil); return }
+        } catch {
+            model.discardImportedWallet(path)
+            localWallets = model.listLocalWallets()
+            activeAlert = .failure(error.localizedDescription)
+            return
+        }
+        await finishOpen(path: path, password: nil)
+    }
+
+    // MARK: opening
+
+    private func open(_ path: String) async {
+        do {
+            if try await model.inspectWalletChecked(path: path) { activeAlert = .password(path: path, hint: nil); return }
+        } catch { activeAlert = .failure(error.localizedDescription); return }
+        await finishOpen(path: path, password: nil)
+    }
+
+    private func unlock(path: String, password: String) async {
+        await finishOpen(path: path, password: password)
+    }
+
+    private func finishOpen(path: String, password: String?) async {
+        do {
+            try await model.openWallet(path: path, password: password)
+            onOpened?()
+        } catch {
+            let message = error.localizedDescription
+            if password != nil, message.lowercased().contains("password") {
+                activeAlert = .password(path: path, hint: "\(message)\nTry again.")
+            } else {
+                activeAlert = .failure(message)
+            }
+        }
     }
 }
 

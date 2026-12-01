@@ -46,7 +46,7 @@ struct AboutView: View {
             Text("iOS Edition by Toolsbrain").font(.subheadline).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 badge("App \(appVersion)")
-                badge("Electrum core \(about.str("electrum_version") ?? "…")")
+                badge("Core \(about.str("electrum_version") ?? "…")")
             }.padding(.top, 2)
             Text("Free and open-source. Crafted by Bitcoin users.").font(.callout).multilineTextAlignment(.center).padding(.top, 6)
             Text("Always backup your keys!").font(.footnote).foregroundStyle(.secondary)
@@ -59,7 +59,7 @@ struct AboutView: View {
     }
 
     private func badge(_ t: String) -> some View {
-        Text(t).font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 4)
+        Text(t).font(.caption.weight(.semibold)).lineLimit(1).fixedSize(horizontal: true, vertical: false).padding(.horizontal, 10).padding(.vertical, 4)
             .background(Theme.accent.opacity(0.15), in: Capsule()).foregroundStyle(Theme.accent)
     }
 
@@ -101,7 +101,7 @@ struct AboutView: View {
 
     private var builtWithCard: some View {
         VStack(spacing: 8) {
-            Text("Built with the awesome 👍").font(.subheadline)
+            Text("Built with Intellect ⚓️").font(.subheadline)
             Text("Electrum core\nPython\nlibsecp256k1\nSwiftUI").multilineTextAlignment(.center).font(.subheadline).padding(.top, 4)
         }.frame(maxWidth: .infinity).padding(18)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
