@@ -31,7 +31,7 @@ python3 -m pip install --target build/app_packages \
   --platform "$PLATFORM" --implementation cp --python-version "${PY_VER}" --only-binary=:all: \
   --extra-index-url "$BEEWARE_INDEX" \
   -r build/req-ios.txt \
-  "cryptography>=2.6" certifi || {
+  "cryptography==47.0.0" certifi || {
     echo "!! A dependency has no iOS wheel. See contrib/ios/README.md, 'Native dependencies'." >&2
     exit 1
   }
@@ -58,6 +58,8 @@ python3 scripts/patch_electrum_ecc.py build/app_packages
 # electrum_aionostr and electrum.util.versiontuple are made tolerant of the '.devN' suffix instead.
 python3 scripts/patch_electrum_aionostr.py build/app_packages
 python3 scripts/smoke_crypto_versions.py build/app_packages build/app
+# 3b) Record which cryptography binary is bundled; enforced against crypto-lock.txt when that file exists.
+python3 scripts/crypto_fingerprint.py build/app_packages build/crypto-fingerprint.txt crypto-lock.txt
 
 # 4) Fail now (minutes before Xcode) if any package binary is not iOS arm64, a requirement is
 #    unmet, or the import tree of the headless core references something that is not installed.

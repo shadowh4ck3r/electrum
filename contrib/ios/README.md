@@ -10,6 +10,13 @@ in the run summary, uploads it as `Electrum-unsigned.ipa.sha256`, and (for publi
 provenance attestation. To verify a download: `shasum -a 256 Electrum-unsigned.ipa` must match the release notes,
 and `gh attestation verify Electrum-unsigned.ipa --repo shadowh4ck3r/electrum` must succeed.
 
+### Known limitation: `cryptography` on iOS
+The iOS build of `cryptography` comes from BeeWare's package index. The only version published there
+identifies itself as `47.0.0.dev1`, a development snapshot, because no stable iOS release exists yet. The build
+pins it exactly (`cryptography==47.0.0`) and never modifies it. Every CI build records the SHA-256 of its native
+extension in the run summary; commit `contrib/ios/crypto-lock.txt` containing `rust_sha256=<that hash>` and
+future builds fail if the binary ever changes. Switch to a stable release as soon as one is published.
+
 Wallet files: "Open wallet file…" uses the iOS document picker, copies the file
 into the app sandbox (`Application Support/electrum/wallets`), asks the core
 whether it is encrypted, then calls `load_wallet`. Same file format as desktop/Android.

@@ -29,6 +29,10 @@ jobs:
         run: |
           bash scripts/build_support.sh
           find build/support -maxdepth 3 | head -60
+      - name: Record crypto dependency fingerprint
+        working-directory: contrib/ios
+        run: |
+          { echo '### Crypto dependency fingerprint'; echo; echo '```'; cat build/crypto-fingerprint.txt; echo '```'; echo; echo 'Enforce it on future builds by committing contrib/ios/crypto-lock.txt with the rust_sha256 line above.'; } >> "$GITHUB_STEP_SUMMARY"
       - name: libsecp256k1 (iOS)
         working-directory: contrib/ios
         run: bash scripts/build_libsecp256k1.sh
