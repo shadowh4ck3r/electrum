@@ -5,6 +5,21 @@
 <h1 align="center">Electrum for iOS</h1>
 <p align="center"><b>iOS Edition by Toolsbrain</b></p>
 
+> [!WARNING]
+> **Install official builds only.** The only official downloads of this app are the `.ipa` files on this
+> repository's [Releases page](https://github.com/shadowh4ck3r/electrum/releases).
+> This is open-source code, so anyone can copy it, add code that steals bitcoin, and share it under the same
+> name and icon. **Do not install builds from other websites, chats, channels or forks, even if they look identical.**
+> Your seed phrase is the only way to recover your coins. Keep it offline, and never type it into anything
+> except the wallet restore screen. Nobody from this project will ever ask you for it.
+>
+> **Verify a download before installing it:**
+> 1. Compare its SHA-256 with the one in the release notes: `shasum -a 256 Electrum-unsigned.ipa`
+> 2. Check the signed build proof from GitHub (needs the [GitHub CLI](https://cli.github.com)):
+>    `gh attestation verify Electrum-unsigned.ipa --repo shadowh4ck3r/electrum`
+>
+> This is an independent edition by Toolsbrain and is not affiliated with or endorsed by Electrum Technologies GmbH.
+
 <p align="center">
   A native SwiftUI Bitcoin wallet for iPhone, powered by the unmodified open-source
   <a href="https://electrum.org">Electrum</a> core running in an embedded Python runtime.

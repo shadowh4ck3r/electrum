@@ -4,6 +4,12 @@ Architecture: SwiftUI app -> embedded CPython (BeeWare Python-Apple-support) ->
 unmodified Electrum daemon (`electrum/gui/ios_bridge/server.py`) -> loopback
 JSON-RPC (127.0.0.1, random port + random password per launch).
 
+## Official builds and verification
+Only `.ipa` files from this repository's Releases page are official. Every CI build prints the IPA's SHA-256
+in the run summary, uploads it as `Electrum-unsigned.ipa.sha256`, and (for public repositories) signs a build
+provenance attestation. To verify a download: `shasum -a 256 Electrum-unsigned.ipa` must match the release notes,
+and `gh attestation verify Electrum-unsigned.ipa --repo shadowh4ck3r/electrum` must succeed.
+
 Wallet files: "Open wallet file…" uses the iOS document picker, copies the file
 into the app sandbox (`Application Support/electrum/wallets`), asks the core
 whether it is encrypted, then calls `load_wallet`. Same file format as desktop/Android.

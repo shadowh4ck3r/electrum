@@ -16,6 +16,7 @@ import collections
 import concurrent.futures
 import contextlib
 import functools
+import inspect
 import io
 import json
 import os
@@ -658,7 +659,10 @@ class IOSBridge:
     async def ios_decrypt_message(self, path: str, pubkey: str, message: str, password: Optional[str] = None) -> str:
         def work():
             w = self._wallet(path)
-            return w.decrypt_message(pubkey=pubkey, message=message, password=self._pw(password)).decode('utf-8')
+            pw = self._pw(password)
+            if w.has_keystore_encryption() and not pw:
+                raise UserFacingException("This wallet is password-protected. Enter the wallet password to decrypt.")
+            return w.decrypt_message(pubkey=pubkey, message=message, password=pw).decode('utf-8')
         return await self._run(work)
 
     async def ios_pubkey_for_address(self, path: str, address: str) -> str:
@@ -939,8 +943,15 @@ def _readable_errors(fn):
     """The daemon turns any non-UserFacingException into the useless text "internal error while executing
     RPC". Re-raise it with the exception type and message so the UI can show what actually failed (the
     message goes only to the local app UI; it never contains secrets, which are not part of exceptions)."""
+    params = inspect.signature(fn).parameters
+    takes_path = 'path' in params or any(p.kind is p.VAR_KEYWORD for p in params.values())
+
     @functools.wraps(fn)
     async def inner(*args, **kwargs):
+        # The Swift side adds the open wallet's `path` to every call; methods that are not wallet-specific
+        # (about, encrypt, verify, network, ...) simply don't take it.
+        if not takes_path:
+            kwargs.pop('path', None)
         try:
             return await fn(*args, **kwargs)
         except (UserFacingException, asyncio.CancelledError):

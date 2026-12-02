@@ -11,6 +11,10 @@ jobs:
   build:
     runs-on: macos-15-intel
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write         # sign the build provenance (keyless, via GitHub's OIDC token)
+      attestations: write     # store it on the repository's Attestations page
     steps:
       - uses: actions/checkout@v4
         with:
@@ -113,6 +117,12 @@ jobs:
           unzip -l Electrum-unsigned.ipa | grep -q "Payload/Electrum.app/Info.plist" || { echo "::error::IPA has no Info.plist"; exit 1; }
           ls -lh Electrum-unsigned.ipa
           shasum -a 256 Electrum-unsigned.ipa | tee Electrum-unsigned.ipa.sha256   # publish this next to the IPA
+          { echo '### Electrum-unsigned.ipa'; echo; echo 'SHA-256 (paste this into the release notes):'; echo '```'; cat Electrum-unsigned.ipa.sha256; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Build provenance (signed proof of which commit and workflow built this IPA)
+        if: ${{ github.event.repository.private == false }}   # attestations on private repos need GitHub Enterprise Cloud
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: contrib/ios/Electrum-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Electrum-unsigned-ipa
