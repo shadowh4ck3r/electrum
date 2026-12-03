@@ -906,6 +906,134 @@ class IOSBridge:
             }
         return await self._run(work)
 
+    # ------------------------------------------------------------------ restore (BIP39, derivation paths, keys)
+    _BIP39_SCRIPTS = ('p2pkh', 'p2wpkh-p2sh', 'p2wpkh')
+
+    def _default_derivations(self) -> dict:
+        from electrum import keystore
+        return {
+            'p2pkh': keystore.bip44_derivation(0, bip43_purpose=44),         # Legacy,        BIP44
+            'p2wpkh-p2sh': keystore.bip44_derivation(0, bip43_purpose=49),   # P2SH-SegWit,   BIP49
+            'p2wpkh': keystore.bip44_derivation(0, bip43_purpose=84),        # Native SegWit, BIP84
+        }
+
+    async def ios_restore_inspect(self, text: str, bip39: bool = False) -> dict:
+        """Classifies what was typed into the restore screen with the same checks the desktop wizard uses:
+        address list, WIF keys, xpub/xprv (any SLIP-0132 prefix), Electrum seed or BIP39 seed."""
+        def work():
+            from electrum import keystore, mnemonic
+            from electrum.bip32 import xpub_type
+            t = (text or '').strip()
+            out = {'kind': 'empty', 'message': '', 'ok': False, 'suggest_bip39': False,
+                   'can_passphrase': False, 'derivations': self._default_derivations()}
+            if not t:
+                return out
+            if keystore.is_address_list(t):
+                n = len(t.split())
+                out.update(kind='addresses', ok=True, message=f"{n} address{'es' if n != 1 else ''} (watch-only)")
+                return out
+            if keystore.is_private_key_list(t):
+                n = len(keystore.get_private_keys(t))
+                out.update(kind='privkeys', ok=True, message=f"{n} private key{'s' if n != 1 else ''} (WIF)")
+                return out
+            if keystore.is_master_key(t):
+                try:
+                    k = keystore.from_master_key(t)
+                except Exception as e:
+                    out.update(kind='invalid', message=f"Invalid extended key: {e}")
+                    return out
+                kinds = {'standard': 'Legacy (P2PKH)', 'p2wpkh': 'Native SegWit (P2WPKH)',
+                         'p2wpkh-p2sh': 'P2SH-SegWit (P2WPKH-P2SH)'}
+                if isinstance(k, keystore.Xpub):
+                    xt = xpub_type(k.xpub)
+                    if xt not in kinds:
+                        out.update(kind='unsupported',
+                                   message=f"Wrong key type ({xt}): multisig keys can't make a single-signature wallet")
+                        return out
+                    what = 'private key (spendable)' if not k.is_watching_only() else 'public key (watch-only)'
+                    out.update(kind='masterkey', ok=True, message=f"Extended {what}, {kinds[xt]}")
+                else:
+                    out.update(kind='masterkey', ok=True, message="Old-style Electrum master key")
+                return out
+            if not bip39:
+                seed_type = mnemonic.calc_seed_type(t)
+                if seed_type:
+                    if mnemonic.is_any_2fa_seed_type(seed_type):
+                        out.update(kind='unsupported', message="2FA (TrustedCoin) seeds are not supported in this app")
+                        return out
+                    out.update(kind='electrum_seed', ok=True, can_passphrase=mnemonic.can_seed_have_passphrase(t),
+                               message=f"Electrum seed ({seed_type})")
+                    return out
+            is_checksum, is_wordlist = keystore.bip39_is_checksum_valid(t)
+            if is_wordlist:
+                out.update(kind='bip39', ok=True, suggest_bip39=not bip39, can_passphrase=True,
+                           message="BIP39 seed" if is_checksum else "BIP39 seed: checksum failed (it can still be restored)")
+            else:
+                out.update(kind='invalid',
+                           message="Unknown BIP39 wordlist" if bip39 else "Not a valid seed, extended key, WIF key or address list")
+            return out
+        return await self._run(work)
+
+    async def ios_restore_preview(self, text: str, script_type: str, derivation_path: str,
+                                  passphrase: Optional[str] = None) -> dict:
+        """First receiving address of a BIP39 seed for the chosen script type and derivation path, so the user
+        can compare it with the old wallet before restoring."""
+        def work():
+            from electrum import keystore, bitcoin
+            from electrum.bip32 import normalize_bip32_derivation
+            if script_type not in self._BIP39_SCRIPTS:
+                raise UserFacingException("Unsupported script type")
+            try:
+                deriv = normalize_bip32_derivation(derivation_path)
+            except Exception:
+                raise UserFacingException("Invalid derivation path")
+            if not deriv:
+                raise UserFacingException("Invalid derivation path")
+            root_seed = keystore.bip39_to_seed(' '.join((text or '').split()), passphrase=passphrase or '')
+            xtype = 'standard' if script_type == 'p2pkh' else script_type
+            k = keystore.from_bip43_rootseed(root_seed, derivation=deriv, xtype=xtype)
+            pubkey = k.derive_pubkey(0, 0)
+            return {'address': bitcoin.pubkey_to_address(script_type, pubkey.hex()), 'derivation': deriv}
+        return await self._run(work)
+
+    async def ios_restore_bip39(self, wallet_path: str, text: str, password: str, script_type: str,
+                                derivation_path: str, passphrase: Optional[str] = None) -> str:
+        """Creates a wallet file from a BIP39 seed with an explicit script type and derivation path. It uses the
+        same NewWalletWizard.create_storage() as the desktop and Android wizards; the app then opens the file
+        with the normal load_wallet call."""
+        def work():
+            from electrum.bip32 import normalize_bip32_derivation
+            from electrum.wizard import NewWalletWizard
+            real = os.path.realpath(wallet_path)
+            root = os.path.realpath(self.wallets_dir)
+            if real == root or os.path.commonpath([real, root]) != root:
+                raise UserFacingException("The wallet file must be inside the app's wallets folder")
+            if script_type not in self._BIP39_SCRIPTS:
+                raise UserFacingException("Unsupported script type")
+            if not password:
+                raise UserFacingException("A wallet password is required")
+            try:
+                deriv = normalize_bip32_derivation(derivation_path)
+            except Exception:
+                raise UserFacingException("Invalid derivation path")
+            seed = ' '.join((text or '').split())
+            if not deriv or not seed:
+                raise UserFacingException("Enter a seed phrase and a derivation path")
+
+            class _StorageWriter(NewWalletWizard):
+                def __init__(self):  # create_storage() needs neither plugins nor a daemon here
+                    pass
+
+            data = {
+                'wallet_type': 'standard', 'keystore_type': 'haveseed', 'seed_type': 'bip39', 'seed': seed,
+                'seed_extend': bool(passphrase), 'seed_extra_words': passphrase or '',
+                'script_type': script_type, 'derivation_path': deriv,
+                'password': password, 'encrypt': True,
+            }
+            _StorageWriter().create_storage(real, data)
+            return real
+        return await self._run(work)
+
     # ------------------------------------------------------------------ console
     async def ios_console_arm(self, enable: bool = True, seconds: int = 600) -> bool:
         """The console can run arbitrary Python inside the wallet process, so it stays locked until the UI
